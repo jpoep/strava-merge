@@ -66,6 +66,11 @@ describe("listRecentActivities", () => {
     await expect(web.listRecentActivities()).rejects.toThrow(/expected JSON but got "text\/html/);
   });
 
+  it("does not accept text/plain where real JSON is expected", async () => {
+    fake.on("GET /athlete/training_activities", (_r, res) => res.writeHead(200, { "content-type": "text/plain" }).end('{"models":[]}'));
+    await expect(web.listRecentActivities()).rejects.toThrow(/expected JSON but got "text\/plain/);
+  });
+
   it("treats 401 as logged out after trying to refresh the session once", async () => {
     fake.on("GET /athlete/training_activities", json({}, 401));
     fake.on("GET /dashboard", redirect("/login"));
@@ -222,6 +227,21 @@ describe("uploadFit", () => {
       "activity[description]": "two parts",
       "activity[sport_type]": "VirtualRide",
     });
+  });
+
+  it("accepts the uploader's JSON-labelled-as-text/plain answers (seen live 2026-12-13)", async () => {
+    const textPlain = (body: unknown) => (_r: unknown, res: import("node:http").ServerResponse) =>
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" }).end(JSON.stringify(body));
+    fake.on("POST /upload/files", textPlain([{ id: 555, workflow: "uploading", error: null }]));
+    fake.on("GET /upload/progress.json", textPlain([{ id: 555, workflow: "success", error: null, activity: { id: 777 } }]));
+    await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit" })).resolves.toEqual({ activityId: "777" });
+  });
+
+  it("shows what Strava actually answered when it isn't JSON", async () => {
+    fake.on("POST /upload/files", (_r, res) => res.writeHead(200, { "content-type": "text/html" }).end("<html><body>  Something   went wrong </body></html>"));
+    await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit" })).rejects.toThrow(
+      /expected JSON but got "text\/html": <html><body> Something went wrong <\/body><\/html>/,
+    );
   });
 
   it("accepts the {progress: [...]} wrapper and activity_id field variants", async () => {

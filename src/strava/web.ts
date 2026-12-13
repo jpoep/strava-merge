@@ -236,7 +236,7 @@ export class StravaWeb implements StravaClient {
     });
     if (res.status === 429) throw new AppError("Strava refused the upload: too many uploads (HTTP 429).", "Wait a while and retry.");
     await expectStatus(res, [200, 201], what, where("uploadFit"));
-    const started = await parseJson(res, z.array(UploadStatus).length(1), what, where("uploadFit"));
+    const started = await parseJson(res, z.array(UploadStatus).length(1), what, where("uploadFit"), { allowTextPlain: true });
     const uploadId = started[0]!.id;
     this.#log(`Upload ${uploadId} accepted, waiting for Strava to process it…`);
 
@@ -261,7 +261,7 @@ export class StravaWeb implements StravaClient {
       const what = `GET /upload/progress.json?ids[]=${status.id}`;
       const res = await this.#http.get("upload/progress.json", { searchParams: { "ids[]": status.id }, headers: XHR });
       await expectStatus(res, [200], what, where("uploadFit"));
-      const progress = await parseJson(res, UploadProgress, what, where("uploadFit"));
+      const progress = await parseJson(res, UploadProgress, what, where("uploadFit"), { allowTextPlain: true });
       const mine = progress.find((p) => p.id === status.id);
       if (!mine) throw new StravaChangedError(`${what} did not contain upload ${status.id}`, where("uploadFit"));
       status = mine;
@@ -348,14 +348,27 @@ async function expectStatus(res: Response, allowed: number[], what: string, at: 
   throw new StravaChangedError(detail, at);
 }
 
-async function parseJson<S extends z.ZodType>(res: Response, schema: S, what: string, at: string): Promise<z.output<S>> {
+/**
+ * @param opts.allowTextPlain Strava's uploader endpoints answer JSON labelled
+ *   `text/plain` (a jQuery-File-Upload convention); allow that there only.
+ */
+async function parseJson<S extends z.ZodType>(
+  res: Response,
+  schema: S,
+  what: string,
+  at: string,
+  opts: { allowTextPlain?: boolean } = {},
+): Promise<z.output<S>> {
   const type = res.headers.get("content-type") ?? "";
-  if (!type.includes("json")) throw new StravaChangedError(`${what}: expected JSON but got "${type || "no content type"}"`, at);
+  const text = await res.text();
+  const excerpt = () => text.replace(/\s+/g, " ").trim().slice(0, 200) || "(empty body)";
+  const jsonLike = type.includes("json") || (opts.allowTextPlain && type.includes("text/plain"));
+  if (!jsonLike) throw new StravaChangedError(`${what}: expected JSON but got "${type || "no content type"}": ${excerpt()}`, at);
   let body: unknown;
   try {
-    body = await res.json();
+    body = JSON.parse(text);
   } catch (e) {
-    throw new StravaChangedError(`${what}: invalid JSON`, at, { cause: e });
+    throw new StravaChangedError(`${what}: invalid JSON: ${excerpt()}`, at, { cause: e });
   }
   const parsed = schema.safeParse(body);
   if (!parsed.success) throw new StravaChangedError(`${what}: response has a different shape:\n${z.prettifyError(parsed.error)}`, at);

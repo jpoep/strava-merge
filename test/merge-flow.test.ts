@@ -185,7 +185,9 @@ describe("runMerge", () => {
     const err = await runMerge(strava, ui, opts()).catch((e) => e);
     expect(err.message).toMatch(/originals were deleted, but uploading the merged ride failed: Upload 555 was not processed/);
     expect(err.hint).toMatch(/may still appear/); // inner hint kept
-    expect(err.hint).toMatch(/strava-merge upload \S*merged\.fit --name 'Zwift ride 2' --sport-type VirtualRide/);
+    expect(err.hint).toMatch(/^FIRST check https:\/\/www\.strava\.com\/athlete\/training — the upload may have gone through/);
+    expect(err.hint).toMatch(/strava-merge edit <activity id> --name 'Zwift ride 2' --sport-type VirtualRide/);
+    expect(err.hint).toMatch(/Only if it's missing, upload it again with: strava-merge upload \S*merged\.fit --name 'Zwift ride 2' --sport-type VirtualRide/);
   });
 
   it("accepts gzipped originals", async () => {
@@ -257,7 +259,7 @@ describe("runMerge", () => {
     strava.failUpdate = true;
     const err = await runMerge(strava, ui, opts()).catch((e) => e);
     expect(err.message).toMatch(/merged ride was uploaded \(https:\/\/www\.strava\.com\/activities\/999\), but setting its name/);
-    expect(err.hint).toMatch(/Do NOT upload it again/);
+    expect(err.hint).toMatch(/Do NOT upload it again\. Set the details with: strava-merge edit 999 --name 'Zwift ride 2'/);
   });
 
   it("refuses an upload result that points at a deleted part", async () => {

@@ -138,6 +138,21 @@ program
   });
 
 program
+  .command("edit <activityId>")
+  .description("Set name / description / sport type of an activity (e.g. after a merge whose last step failed)")
+  .option("-n, --name <name>", "activity name")
+  .option("--description <text>", "activity description")
+  .option("--sport-type <type>", "sport type, e.g. VirtualRide")
+  .action(async (activityId: string, opts: { name?: string; description?: string; sportType?: string }) => {
+    if (!/^\d+$/.test(activityId)) throw new AppError(`"${activityId}" is not an activity id (the number in strava.com/activities/<id>).`);
+    if (opts.name === undefined && opts.description === undefined && opts.sportType === undefined) {
+      throw new AppError("Nothing to change.", "Pass --name, --description and/or --sport-type.");
+    }
+    await withStrava((web) => web.updateActivity(activityId, opts));
+    log(pc.green(`✓ Updated https://www.strava.com/activities/${activityId}`));
+  });
+
+program
   .command("merge-files <files...>")
   .description("Merge local FIT files without touching Strava")
   .requiredOption("-o, --output <file>", "where to write the merged FIT file")

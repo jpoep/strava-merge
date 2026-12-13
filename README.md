@@ -34,7 +34,8 @@ strava-merge login                # log in (Google sign-in works) in the browser
 | `merge --dry-run` | Download and merge only; nothing changes on Strava |
 | `merge --date 2026-12-13` | A specific (local) day instead of the latest |
 | `merge --name "…"` / `--yes` | Non-interactive use |
-| `merge --drop-gps` / `--keep-gps` | What to do with GPS when parts are in different Zwift worlds (asked otherwise) |
+| `merge --drop-gps` / `--keep-gps` | What to do with GPS when parts are in different Zwift worlds (asked otherwise). Keeping it only draws lines between the worlds on the map; the distance stays correct |
+| `edit <id> --name … [--description …] [--sport-type …]` | Set the details of an activity (e.g. when a merge failed after the upload) |
 | `merge --types VirtualRide,VirtualRun` | Which Strava sport types count |
 | `list` | Recent activities as the tool sees them |
 | `doctor` | Read-only self test of every Strava endpoint the tool uses |

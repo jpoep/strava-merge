@@ -33,17 +33,20 @@ export interface ActivityDetails {
   sportType?: string;
 }
 
-/** Shell command that finishes a merge by hand (shown when something fails half-way). */
-export function uploadCommand(file: string, d: ActivityDetails): string {
+/** `--name … --sport-type … --description …`, shell-quoted. */
+function editArgs(d: ActivityDetails): string {
   return [
-    "strava-merge upload",
-    shellQuote(file),
     d.name !== undefined ? `--name ${shellQuote(d.name)}` : "",
     d.sportType !== undefined ? `--sport-type ${shellQuote(d.sportType)}` : "",
     d.description !== undefined ? `--description ${shellQuote(d.description)}` : "",
   ]
     .filter(Boolean)
     .join(" ");
+}
+
+/** Shell command that finishes a merge by hand (shown when something fails half-way). */
+export function uploadCommand(file: string, d: ActivityDetails): string {
+  return `strava-merge upload ${shellQuote(file)} ${editArgs(d)}`.trim();
 }
 
 export interface StravaClient {
@@ -138,8 +141,8 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
   }
   if (opts.dropGps === undefined && !opts.yes && summary.jumpsKm.some((km) => km !== undefined && km > WORLD_JUMP_KM)) {
     ui.warn(
-      "The parts are in different places (different Zwift worlds?). Keeping GPS means Strava draws straight lines between them " +
-        "and may count the jump as distance; dropping GPS removes the map and segment matching.",
+      "The parts are in different places (different Zwift worlds?). Keeping GPS means the map shows straight lines between them " +
+        "(distance stays correct — Strava uses the file's distance); dropping GPS removes the map and segment matching.",
     );
     if (await ui.confirm("Drop GPS from the merged ride?")) {
       dropGps = true;
@@ -193,11 +196,13 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
       ({ activityId } = await client.uploadFit(shifted, meta));
     }
   } catch (e) {
-    const inner = e instanceof AppError && e.hint ? `${e.hint} ` : "";
+    const inner = e instanceof AppError && e.hint ? ` (${e.hint})` : "";
     throw new AppError(
       `The originals were deleted, but uploading the merged ride failed: ${(e as Error).message}`,
-      `${inner}If the ride doesn't show up on https://www.strava.com/athlete/training, retry with: ${uploadCommand(uploadedFile, details)}  ` +
-        `(all originals are backed up in ${backupDir})`,
+      "FIRST check https://www.strava.com/athlete/training — the upload may have gone through. " +
+        `If the ride is there, just set its name/description with: strava-merge edit <activity id> ${editArgs(details)}. ` +
+        `Only if it's missing, upload it again with: ${uploadCommand(uploadedFile, details)}. ` +
+        `All originals are backed up in ${backupDir}.${inner}`,
       { cause: e },
     );
   }
@@ -216,7 +221,7 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
     const inner = e instanceof AppError && e.hint ? ` ${e.hint}` : "";
     throw new AppError(
       `The merged ride was uploaded (${client.activityUrl(activityId)}), but setting its name/description/sport type failed: ${(e as Error).message}`,
-      `Do NOT upload it again — just edit the activity on Strava by hand.${inner}`,
+      `Do NOT upload it again. Set the details with: strava-merge edit ${activityId} ${editArgs(details)} (or edit it on Strava by hand).${inner}`,
       { cause: e },
     );
   }
