@@ -1,0 +1,6 @@
+node_modules/
+# Session cookies / HAR captures must never be committed
+*.har
+captures/
+session.json
+.env
