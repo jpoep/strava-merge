@@ -1,0 +1,151 @@
+import { mkdtemp, readdir, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+import { beforeEach, describe, expect, it } from "vitest";
+import { runMerge, type StravaClient, type Ui } from "../src/merge-flow.ts";
+import type { ActivitySummary } from "../src/select.ts";
+import { buildRideFit } from "./helpers/fit-fixtures.ts";
+
+const activity = (id: string, startLocal: string, sportType = "VirtualRide"): ActivitySummary => ({
+  id,
+  name: `Zwift ride ${id}`,
+  sportType,
+  startLocal,
+  elapsedS: 600,
+  movingS: 600,
+  distanceM: 6000,
+});
+
+class FakeStrava implements StravaClient {
+  calls: string[] = [];
+  files = new Map<string, Uint8Array>();
+  failDeleteOf?: string;
+  failUpload = false;
+  uploaded?: { bytes: Uint8Array; name: string };
+  activities: ActivitySummary[];
+  constructor(activities: ActivitySummary[]) {
+    this.activities = activities;
+  }
+  async listRecentActivities() {
+    this.calls.push("list");
+    return this.activities;
+  }
+  async downloadOriginal(id: string) {
+    this.calls.push(`download ${id}`);
+    const f = this.files.get(id);
+    if (!f) throw new Error(`no file for ${id}`);
+    return f;
+  }
+  async deleteActivity(id: string) {
+    this.calls.push(`delete ${id}`);
+    if (id === this.failDeleteOf) throw new Error("HTTP 500");
+  }
+  async uploadFit(bytes: Uint8Array, meta: { name: string }) {
+    this.calls.push(`upload ${meta.name}`);
+    if (this.failUpload) throw new Error("HTTP 502");
+    this.uploaded = { bytes, name: meta.name };
+    return { activityId: "999" };
+  }
+  activityUrl(id: string) {
+    return `https://www.strava.com/activities/${id}`;
+  }
+}
+
+class FakeUi implements Ui {
+  log: string[] = [];
+  confirmAnswer = true;
+  deselect: string[] = [];
+  info = (m: string) => void this.log.push(m);
+  warn = (m: string) => void this.log.push(`WARN ${m}`);
+  async chooseActivities(c: ActivitySummary[]) {
+    return c.filter((a) => !this.deselect.includes(a.id));
+  }
+  async confirm() {
+    return this.confirmAnswer;
+  }
+}
+
+let backupsDir: string;
+let strava: FakeStrava;
+let ui: FakeUi;
+const opts = () => ({ backupsDir, now: () => new Date("2026-12-13T20:00:00Z") });
+
+beforeEach(async () => {
+  backupsDir = await mkdtemp(join(tmpdir(), "strava-merge-flow-"));
+  strava = new FakeStrava([
+    activity("3", "2026-12-13T09:15:00"),
+    activity("2", "2026-12-13T08:00:00"),
+    activity("1", "2026-12-12T08:00:00"),
+  ]);
+  strava.files.set("2", buildRideFit({ start: new Date("2026-12-13T07:00:00Z"), durationS: 600 }));
+  strava.files.set("3", buildRideFit({ start: new Date("2026-12-13T08:15:00Z"), durationS: 600 }));
+  ui = new FakeUi();
+});
+
+describe("runMerge", () => {
+  it("backs up, deletes the parts and uploads the merged ride, in that order", async () => {
+    const out = await runMerge(strava, ui, opts());
+    expect(strava.calls).toEqual(["list", "download 2", "download 3", "delete 2", "delete 3", "upload Zwift ride 2"]);
+    expect(out).toMatchObject({ status: "merged", activityId: "999", deleted: ["2", "3"] });
+    if (out.status !== "merged") throw new Error();
+    expect(await readdir(out.backupDir)).toEqual(["activities.json", "merged.fit", "original-2.fit", "original-3.fit"].sort());
+    expect(out.backupDir).toBe(join(backupsDir, "2026-12-13_2026-12-13T20-00-00-000"));
+    expect(new Uint8Array(await readFile(out.mergedFile))).toEqual(strava.uploaded!.bytes);
+  });
+
+  it("does not touch Strava when the user declines", async () => {
+    ui.confirmAnswer = false;
+    const out = await runMerge(strava, ui, opts());
+    expect(out.status).toBe("aborted");
+    expect(strava.calls).toEqual(["list", "download 2", "download 3"]);
+  });
+
+  it("dry run stops after writing the merged file", async () => {
+    const out = await runMerge(strava, ui, { ...opts(), dryRun: true });
+    expect(out.status).toBe("dry-run");
+    expect(strava.calls.some((c) => c.startsWith("delete") || c.startsWith("upload"))).toBe(false);
+  });
+
+  it("reports nothing to merge when the latest day has a single virtual ride", async () => {
+    strava.activities = [activity("4", "2026-12-14T08:00:00"), ...strava.activities];
+    expect(await runMerge(strava, ui, opts())).toEqual({ status: "nothing-to-merge", reason: "Only 1 matching activity on 2026-12-14." });
+    expect(strava.calls).toEqual(["list"]);
+  });
+
+  it("reports nothing to merge when the user deselects down to one", async () => {
+    ui.deselect = ["3"];
+    expect((await runMerge(strava, ui, opts())).status).toBe("nothing-to-merge");
+  });
+
+  it("uses --name and skips prompts with --yes", async () => {
+    ui.confirmAnswer = false; // must not be asked
+    const out = await runMerge(strava, ui, { ...opts(), yes: true, name: "Watopia (merged)" });
+    expect(out.status).toBe("merged");
+    expect(strava.uploaded!.name).toBe("Watopia (merged)");
+  });
+
+  it("stops before uploading when a delete fails", async () => {
+    strava.failDeleteOf = "3";
+    await expect(runMerge(strava, ui, opts())).rejects.toThrow(/Deleting activity 3 failed after deleting \[2\]\. Nothing was uploaded/);
+    expect(strava.calls.some((c) => c.startsWith("upload"))).toBe(false);
+  });
+
+  it("tells the user how to recover when the upload fails after deleting", async () => {
+    strava.failUpload = true;
+    const err = await runMerge(strava, ui, opts()).catch((e) => e);
+    expect(err.message).toMatch(/originals were deleted, but uploading the merged ride failed: HTTP 502/);
+    expect(err.hint).toMatch(/strava-merge upload .*merged\.fit --name "Zwift ride 2"/);
+  });
+
+  it("accepts gzipped originals", async () => {
+    strava.files.set("3", gzipSync(strava.files.get("3")!));
+    expect((await runMerge(strava, ui, { ...opts(), dryRun: true })).status).toBe("dry-run");
+  });
+
+  it("fails loudly on non-FIT originals before deleting anything", async () => {
+    strava.files.set("3", new TextEncoder().encode("<?xml version='1.0'?><TrainingCenterDatabase/>"));
+    await expect(runMerge(strava, ui, opts())).rejects.toThrow(/activity 3 is not a FIT file/);
+    expect(strava.calls.some((c) => c.startsWith("delete"))).toBe(false);
+  });
+});

@@ -13,6 +13,7 @@ export interface ActivitySummary {
   elapsedS: number;
   movingS: number | undefined;
   distanceM: number | undefined;
+  description?: string | undefined;
 }
 
 export const DEFAULT_SPORT_TYPES = ["VirtualRide"];
@@ -41,6 +42,12 @@ export function selectSameDay(
   if (date === undefined) return undefined;
   const sameDay = matching.filter((a) => localDate(a) === date).sort((a, b) => a.startLocal.localeCompare(b.startLocal));
   return { date, activities: sameDay };
+}
+
+/** Description for the merged activity: the distinct non-empty descriptions of the parts. */
+export function mergedDescription(parts: ActivitySummary[]): string | undefined {
+  const descs = [...new Set(parts.map((p) => p.description?.trim()).filter((d): d is string => !!d))];
+  return descs.length ? descs.join("\n\n") : undefined;
 }
 
 /** Default name for the merged activity: the first (oldest) part's name. */

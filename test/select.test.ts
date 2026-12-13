@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergedName, selectSameDay, type ActivitySummary } from "../src/select.ts";
+import { mergedDescription, mergedName, selectSameDay, type ActivitySummary } from "../src/select.ts";
 
 let nextId = 1;
 const act = (startLocal: string, sportType = "VirtualRide", name = "Zwift - Watopia"): ActivitySummary => ({
@@ -49,5 +49,16 @@ describe("mergedName", () => {
   it("uses the first non-empty name", () => {
     expect(mergedName([act("2026-12-13T08:00:00", "VirtualRide", "  "), act("2026-12-13T09:00:00", "VirtualRide", "Zwift - London")])).toBe("Zwift - London");
     expect(mergedName([act("2026-12-13T08:00:00", "VirtualRide", "")])).toBe("Merged ride");
+  });
+});
+
+describe("mergedDescription", () => {
+  it("joins distinct non-empty descriptions", () => {
+    const a = { ...act("2026-12-13T08:00:00"), description: "Crashed :(" };
+    const b = { ...act("2026-12-13T09:00:00"), description: "  " };
+    const c = { ...act("2026-12-13T10:00:00"), description: "Crashed :(" };
+    const d = { ...act("2026-12-13T11:00:00"), description: "Finished" };
+    expect(mergedDescription([a, b, c, d])).toBe("Crashed :(\n\nFinished");
+    expect(mergedDescription([b])).toBeUndefined();
   });
 });
