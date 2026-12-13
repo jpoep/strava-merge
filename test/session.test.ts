@@ -60,27 +60,3 @@ describe("session cookies", () => {
     await expect(loadSession("/nonexistent/session.json")).rejects.toThrow(NotLoggedInError);
   });
 });
-
-describe("pasted Cookie header", () => {
-  it("parses a DevTools Cookie header into strava.com cookies", async () => {
-    const { jarFromCookieHeader } = await import("../src/strava/session.ts");
-    const jar = jarFromCookieHeader("Cookie: _strava4_session=abc; strava_remember_id=42; strava_remember_token=ey.J=x; sp=1");
-    expect(jar.getCookieStringSync("https://www.strava.com/athlete/training")).toBe(
-      "_strava4_session=abc; strava_remember_id=42; strava_remember_token=ey.J=x; sp=1",
-    );
-    expect(jar.getCookieStringSync("https://example.com/")).toBe("");
-  });
-
-  it("rejects a header without the session cookie, explaining where to copy it from", async () => {
-    const { sessionFromCookieHeader } = await import("../src/strava/browser.ts");
-    const err = (() => {
-      try {
-        sessionFromCookieHeader("sp=1; _ga=2");
-      } catch (e) {
-        return e as Error & { hint?: string };
-      }
-    })();
-    expect(err?.message).toMatch(/don't contain `_strava4_session`/);
-    expect(err?.hint).toMatch(/HttpOnly/);
-  });
-});

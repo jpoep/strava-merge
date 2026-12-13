@@ -12,7 +12,8 @@ import { createInterface } from "node:readline/promises";
 import { chromium, type Browser } from "playwright";
 import { AppError } from "../errors.ts";
 import { paths } from "../paths.ts";
-import { browserCookiesFromJar, DEFAULT_USER_AGENT, jarFromBrowserCookies, jarFromCookieHeader, type Session } from "./session.ts";
+import { parsePastedCookies } from "./cookie-paste.ts";
+import { browserCookiesFromJar, DEFAULT_USER_AGENT, jarFromBrowserCookies, jarFromCookiePairs, type Session } from "./session.ts";
 import { findBrowser, harvestCookiesFromBrowser } from "./system-browser.ts";
 import { STRAVA_BASE_URL } from "./web.ts";
 
@@ -67,20 +68,20 @@ export async function loginInteractively(log: (msg: string) => void): Promise<Se
 }
 
 /**
- * Fallback without any browser automation: the user pastes the `Cookie`
- * request header from their own browser's DevTools.
+ * Fallback without any browser automation: the user pastes cookies copied from
+ * their own browser's DevTools (any of the formats in cookie-paste.ts).
  */
-export function sessionFromCookieHeader(header: string, userAgent = DEFAULT_USER_AGENT): Session {
-  const jar = jarFromCookieHeader(header);
-  const names = jar.getCookieStringSync(STRAVA_BASE_URL);
-  if (!/(^|; )_strava4_session=/.test(names)) {
+export function sessionFromPaste(text: string): { session: Session; format: string; names: string[] } {
+  const { cookies, userAgent, format } = parsePastedCookies(text);
+  const names = [...new Set(cookies.map(([n]) => n))];
+  if (!names.includes("_strava4_session")) {
     throw new AppError(
-      "The pasted cookies don't contain `_strava4_session`.",
-      "Copy the whole `Cookie` request header of a strava.com page request (DevTools → Network → reload → first request → Request Headers). " +
+      `The pasted text (recognised as: ${format}) has no \`_strava4_session\` cookie. Cookies found: ${names.join(", ") || "none"}.`,
+      "Copy from a www.strava.com request in DevTools → Network (reload the page first): either the request headers or the Cookie header. " +
         "`document.cookie` doesn't work: the session cookie is HttpOnly.",
     );
   }
-  return { jar, userAgent };
+  return { session: { jar: jarFromCookiePairs(cookies), userAgent: userAgent ?? DEFAULT_USER_AGENT }, format, names };
 }
 
 /**

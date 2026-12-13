@@ -2,14 +2,14 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { Command, InvalidArgumentError, Option } from "commander";
-import { password } from "@inquirer/prompts";
 import pc from "picocolors";
 import { AppError } from "./errors.ts";
 import { mergeFits } from "./fit/merge.ts";
 import { describeSummary, maybeGunzip, runMerge } from "./merge-flow.ts";
 import { paths } from "./paths.ts";
 import { DEFAULT_SPORT_TYPES } from "./select.ts";
-import { captureHar, loginInteractively, sessionFromCookieHeader } from "./strava/browser.ts";
+import { captureHar, loginInteractively, sessionFromPaste } from "./strava/browser.ts";
+import { readPaste } from "./strava/cookie-paste.ts";
 import { loadSession, saveSession } from "./strava/session.ts";
 import { StravaWeb } from "./strava/web.ts";
 import { formatActivity, terminalUi } from "./ui.ts";
@@ -45,16 +45,20 @@ const program = new Command()
 program
   .command("login")
   .description("Log in to Strava in your own browser (Google sign-in works) and store the session for later commands")
-  .option("--paste-cookie", "instead of opening a browser, paste the Cookie request header from your browser's DevTools")
+  .option("--paste-cookie", "instead of opening a browser, paste cookies copied from your browser's DevTools (or pipe them in)")
   .action(async (opts: { pasteCookie?: boolean }) => {
-    const session = opts.pasteCookie
-      ? sessionFromCookieHeader(
-          await password({
-            message: "Paste the Cookie header of a strava.com request (DevTools → Network → reload → first request → Request Headers):",
-            mask: true,
-          }),
-        )
-      : await loginInteractively(log);
+    let session;
+    if (opts.pasteCookie) {
+      if (process.stdin.isTTY) {
+        log("In DevTools → Network, reload strava.com, select the first www.strava.com request and copy its request headers");
+        log("(or just the Cookie header, or the Cookies tab, or “Copy as cURL”). Paste here — input is hidden and read automatically:");
+      }
+      const pasted = sessionFromPaste(await readPaste(process.stdin, process.stdout));
+      log(`Recognised ${pasted.format}: ${pasted.names.length} cookies incl. _strava4_session.`);
+      session = pasted.session;
+    } else {
+      session = await loginInteractively(log);
+    }
     // Save first: even if the check below fails (e.g. Strava changed the list endpoint), the login itself is valid.
     await saveSession(paths.sessionFile, session);
     log(pc.green(`✓ Session saved to ${paths.sessionFile}`));

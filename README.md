@@ -55,8 +55,12 @@ specific browser.
 
 If that doesn't work, run `strava-merge login --paste-cookie`. In a browser
 where you're logged in to Strava, open DevTools → Network, reload, select the
-first request and copy the value of the `Cookie` request header. `document.cookie`
-won't work because the session cookie is HttpOnly.
+first `www.strava.com` request and copy its request headers. The Cookie header
+alone, the Cookies tab, "Copy as cURL" or the bare `_strava4_session` value from
+the Storage tab work too. Paste into the terminal; the input is hidden and read
+as soon as the paste is complete. Piping works as well:
+`wl-paste | strava-merge login --paste-cookie`. `document.cookie` won't work
+because the session cookie is HttpOnly.
 
 State lives in `~/.config/strava-merge/session.json` (cookies, mode 0600) and
 `~/.local/share/strava-merge/` (backups, captures). `STRAVA_MERGE_HOME=/some/dir`

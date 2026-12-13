@@ -41,6 +41,21 @@ describe("cli", () => {
     expect(r.stderr).toMatch(/--pages.*must be a positive integer/);
   });
 
+  it("login --paste-cookie reads piped input and explains a missing session cookie", async () => {
+    const home = await mkdtemp(join(tmpdir(), "strava-merge-home-"));
+    const child = execFile(process.execPath, ["bin/strava-merge.js", "login", "--paste-cookie"], {
+      env: { ...process.env, NO_COLOR: "1", STRAVA_MERGE_HOME: home },
+    });
+    child.stdin!.end("GET / HTTP/2\nHost: www.strava.com\nCookie: sp=1; _ga=2\n");
+    const stderr = await new Promise<string>((resolve) => {
+      let err = "";
+      child.stderr!.on("data", (d) => (err += d));
+      child.on("close", () => resolve(err));
+    });
+    expect(child.exitCode).toBe(1);
+    expect(stderr).toMatch(/recognised as: request headers\) has no `_strava4_session` cookie\. Cookies found: sp, _ga/);
+  });
+
   it("reports merge errors without a stack trace", async () => {
     const dir = await mkdtemp(join(tmpdir(), "strava-merge-cli-"));
     await writeFile(join(dir, "a.fit"), buildRideFit({ start: new Date("2026-12-13T08:00:00Z"), durationS: 600 }));
