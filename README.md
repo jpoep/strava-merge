@@ -38,7 +38,7 @@ strava-merge login                # log in by hand in the browser window that op
 | `merge --types VirtualRide,VirtualRun` | Which Strava sport types count |
 | `list` | Recent activities as the tool sees them |
 | `doctor` | Read-only self test of every Strava endpoint the tool uses |
-| `upload <file> --name "…"` | Upload a FIT file (recovery if a merge failed half-way) |
+| `upload <file> --name "…" [--sport-type …] [--description …]` | Upload a FIT file (recovery if a merge failed half-way; failed merges print the exact command) |
 | `merge-files a.fit b.fit -o out.fit` | Merge local files, no Strava involved |
 | `capture [url]` | Logged-in browser that records all strava.com traffic to a HAR file |
 
@@ -55,8 +55,16 @@ overrides both.
   files whose start time matches an existing activity, so this order is
   required. If a delete fails, nothing is uploaded. If the upload fails, the
   error prints the exact `strava-merge upload …` command to finish by hand.
+- The merged file is re-read and checked (integrity, record count, timestamp
+  order) before anything is deleted. Each activity must be visible before it is
+  deleted and must 404 afterwards. Name and sport type are read back after
+  being set.
 - If Strava rejects the upload as a duplicate of a part the tool just deleted,
   the tool retries once with all timestamps shifted by 1 s.
+- If an activity was cropped on Strava, the tool warns: the original file
+  still contains the cropped part, so the merge brings it back.
+- With `--yes`, the tool never falls back silently to an older day. If the
+  latest ride day has a single ride, it asks for `--date`.
 - Deleted activities can be restored on strava.com for 30 days.
 - **Lost in the merge:** kudos, comments, photos, gear, privacy settings of the
   originals. The name, description and sport type are carried over.
