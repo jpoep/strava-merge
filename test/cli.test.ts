@@ -35,6 +35,12 @@ describe("cli", () => {
     expect(r.stderr).toMatch(/strava-merge login/);
   });
 
+  it("rejects a non-positive --pages instead of silently scanning nothing", async () => {
+    const r = await cli(["merge", "--pages", "0"]);
+    expect(r.code).not.toBe(0);
+    expect(r.stderr).toMatch(/--pages.*must be a positive integer/);
+  });
+
   it("reports merge errors without a stack trace", async () => {
     const dir = await mkdtemp(join(tmpdir(), "strava-merge-cli-"));
     await writeFile(join(dir, "a.fit"), buildRideFit({ start: new Date("2026-12-13T08:00:00Z"), durationS: 600 }));

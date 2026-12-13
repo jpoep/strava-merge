@@ -3,7 +3,7 @@
  * browser that logged in). The session is created by `strava-merge login`
  * (a real browser, see browser.ts) and then reused by plain HTTP requests.
  */
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Cookie, CookieJar } from "tough-cookie";
 import { z } from "zod";
@@ -81,8 +81,11 @@ export async function saveSession(file: string, session: Session): Promise<void>
     userAgent: session.userAgent,
     cookies: session.jar.serializeSync(),
   };
-  await writeFile(file, JSON.stringify(body, null, 2), { mode: 0o600 });
-  await chmod(file, 0o600); // in case the file already existed with wider permissions
+  // Write + rename so a crash mid-write can't leave a corrupt session file behind.
+  const tmp = `${file}.${process.pid}.tmp`;
+  await writeFile(tmp, JSON.stringify(body, null, 2), { mode: 0o600 });
+  await chmod(tmp, 0o600);
+  await rename(tmp, file);
 }
 
 export async function loadSession(file: string): Promise<Session> {
@@ -93,8 +96,10 @@ export async function loadSession(file: string): Promise<Session> {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new NotLoggedInError(`no saved session at ${file}`);
     throw e;
   }
-  const parsed = SessionFile.safeParse(JSON.parse(raw));
-  if (!parsed.success) throw new NotLoggedInError(`session file ${file} has an unknown format`);
-  const jar = CookieJar.deserializeSync(parsed.data.cookies as string);
-  return { jar, userAgent: parsed.data.userAgent };
+  try {
+    const parsed = SessionFile.parse(JSON.parse(raw));
+    return { jar: CookieJar.deserializeSync(parsed.cookies as string), userAgent: parsed.userAgent };
+  } catch {
+    throw new NotLoggedInError(`session file ${file} is corrupt or has an unknown format`);
+  }
 }

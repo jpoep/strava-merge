@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import pc from "picocolors";
 import { AppError } from "./errors.ts";
 import { mergeFits } from "./fit/merge.ts";
@@ -23,8 +23,17 @@ async function withStrava<T>(fn: (web: StravaWeb) => Promise<T>, pages?: number)
   try {
     return await fn(web);
   } finally {
-    await saveSession(paths.sessionFile, web.session);
+    // Never let a failed save hide the real outcome (e.g. recovery instructions after a half-done merge).
+    await saveSession(paths.sessionFile, web.session).catch((e) =>
+      console.warn(pc.yellow(`Could not save refreshed session cookies to ${paths.sessionFile}: ${(e as Error).message}`)),
+    );
   }
+}
+
+function positiveInt(value: string): number {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw new InvalidArgumentError("must be a positive integer.");
+  return n;
 }
 
 const program = new Command()
@@ -56,7 +65,7 @@ program
   .option("--drop-gps", "remove GPS from the merged ride (asked interactively if parts are in different worlds)")
   .option("--keep-gps", "keep GPS even if parts are in different worlds (don't ask)")
   .option("-y, --yes", "don't ask: merge all matching rides and replace them")
-  .addOption(new Option("--pages <n>", "how many pages of 20 recent activities to scan").default(2).argParser(Number))
+  .addOption(new Option("--pages <n>", "how many pages of 20 recent activities to scan").default(2).argParser(positiveInt))
   .action(async (opts: { date?: string; name?: string; types: string; dryRun?: boolean; yes?: boolean; pages: number; dropGps?: boolean; keepGps?: boolean }) => {
     if (opts.dropGps && opts.keepGps) throw new AppError("--drop-gps and --keep-gps contradict each other.");
     if (opts.date && !/^\d{4}-\d{2}-\d{2}$/.test(opts.date)) throw new AppError(`Invalid --date "${opts.date}", expected YYYY-MM-DD.`);
@@ -92,7 +101,7 @@ program
 program
   .command("list")
   .description("Show your recent activities as this tool sees them")
-  .addOption(new Option("--pages <n>", "pages of 20 activities").default(1).argParser(Number))
+  .addOption(new Option("--pages <n>", "pages of 20 activities").default(1).argParser(positiveInt))
   .action(async (opts: { pages: number }) => {
     const activities = await withStrava((web) => web.listRecentActivities(), opts.pages);
     for (const a of activities) log(formatActivity(a));

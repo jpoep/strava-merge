@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -42,10 +42,18 @@ describe("session cookies", () => {
     await saveSession(file, { jar: jarFromBrowserCookies([cookie({})]), userAgent: "UA/1" });
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await readFile(file, "utf8")).version).toBe(1);
+    expect(await readdir(join(dir, "nested"))).toEqual(["session.json"]); // no temp file left behind
 
     const loaded = await loadSession(file);
     expect(loaded.userAgent).toBe("UA/1");
     expect(loaded.jar.getCookieStringSync("https://www.strava.com/")).toBe("_strava4_session=abc");
+  });
+
+  it("reports a corrupt session file as not logged in", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "strava-merge-"));
+    const file = join(dir, "session.json");
+    await writeFile(file, '{"version": 1, "cookies": ');
+    await expect(loadSession(file)).rejects.toThrow(/corrupt or has an unknown format/);
   });
 
   it("reports a missing session as not logged in", async () => {
