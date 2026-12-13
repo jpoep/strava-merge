@@ -19,7 +19,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { AppError, DuplicateUploadError } from "./errors.ts";
-import { hms } from "./format.ts";
+import { hms, shellQuote } from "./format.ts";
 import { mergeFits, type MergeSummary } from "./fit/merge.ts";
 import { mergedDescription, mergedName, selectSameDay, type ActivitySummary } from "./select.ts";
 
@@ -27,16 +27,34 @@ export interface UploadResult {
   activityId: string;
 }
 
+export interface ActivityDetails {
+  name?: string;
+  description?: string;
+  sportType?: string;
+}
+
+/** Shell command that finishes a merge by hand (shown when something fails half-way). */
+export function uploadCommand(file: string, d: ActivityDetails): string {
+  return [
+    "strava-merge upload",
+    shellQuote(file),
+    d.name !== undefined ? `--name ${shellQuote(d.name)}` : "",
+    d.sportType !== undefined ? `--sport-type ${shellQuote(d.sportType)}` : "",
+    d.description !== undefined ? `--description ${shellQuote(d.description)}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 export interface StravaClient {
   /** Most recent activities of the logged-in athlete, newest first. */
   listRecentActivities(): Promise<ActivitySummary[]>;
   downloadOriginal(activityId: string): Promise<Uint8Array>;
   deleteActivity(activityId: string): Promise<void>;
-  /** Uploads a FIT file and waits until Strava has created the activity. */
-  uploadFit(
-    bytes: Uint8Array,
-    meta: { filename: string; name: string; description?: string; sportType?: string },
-  ): Promise<UploadResult>;
+  /** Uploads a FIT file and waits until Strava has created the activity (nothing else). */
+  uploadFit(bytes: Uint8Array, meta: { filename: string }): Promise<UploadResult>;
+  /** Sets name/description/sport type of an activity and verifies they stuck. */
+  updateActivity(activityId: string, details: ActivityDetails): Promise<void>;
   activityUrl(activityId: string): string;
 }
 
@@ -125,6 +143,7 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
     return { status: "aborted", backupDir };
   }
 
+  const details: ActivityDetails = { name, description: mergedDescription(chosen), sportType: chosen[0]!.sportType };
   const deleted: string[] = [];
   for (const a of chosen) {
     try {
@@ -134,14 +153,15 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
     } catch (e) {
       throw new AppError(
         `Deleting activity ${a.id} failed after deleting [${deleted.join(", ") || "none"}]. Nothing was uploaded.`,
-        `Delete the remaining activities by hand (${client.activityUrl(a.id)}), then run \`strava-merge upload ${mergedFile} --name ${JSON.stringify(name)}\`. ` +
-          `All originals are backed up in ${backupDir}.`,
+        `Delete the remaining activities by hand (${client.activityUrl(a.id)}), then run: ${uploadCommand(mergedFile, details)}  ` +
+          `(all originals are backed up in ${backupDir})`,
         { cause: e },
       );
     }
   }
 
-  const meta = { filename: `merged-${selection.date}.fit`, name, description: mergedDescription(chosen), sportType: chosen[0]!.sportType };
+  const meta = { filename: `merged-${selection.date}.fit` };
+  let uploadedFile = mergedFile; // the file of the latest upload attempt, for recovery hints
   let activityId: string;
   try {
     ui.info("Uploading merged ride…");
@@ -152,20 +172,41 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
       if (!(e instanceof DuplicateUploadError && e.duplicateOf && deleted.includes(e.duplicateOf))) throw e;
       ui.warn(`Strava still matches the deleted activity ${e.duplicateOf}; retrying with all timestamps shifted by 1 second…`);
       const shifted = mergeFits(inputs, { dropGps, shiftS: 1 }).bytes;
-      await writeFile(join(backupDir, "merged-shifted.fit"), shifted);
+      uploadedFile = join(backupDir, "merged-shifted.fit");
+      await writeFile(uploadedFile, shifted);
       ({ activityId } = await client.uploadFit(shifted, meta));
     }
   } catch (e) {
+    const inner = e instanceof AppError && e.hint ? `${e.hint} ` : "";
     throw new AppError(
       `The originals were deleted, but uploading the merged ride failed: ${(e as Error).message}`,
-      `Retry with \`strava-merge upload ${mergedFile} --name ${JSON.stringify(name)}\` or upload it at https://www.strava.com/upload/select. ` +
-        `All originals are backed up in ${backupDir}.`,
+      `${inner}If the ride doesn't show up on https://www.strava.com/athlete/training, retry with: ${uploadCommand(uploadedFile, details)}  ` +
+        `(all originals are backed up in ${backupDir})`,
+      { cause: e },
+    );
+  }
+
+  // Paranoia: an "upload result" pointing at one of the parts means something went very wrong.
+  if (chosen.some((a) => a.id === activityId)) {
+    throw new AppError(
+      `Strava reported the upload as activity ${activityId}, which is one of the parts that were just deleted.`,
+      `Check https://www.strava.com/athlete/training. If the merged ride is missing, run: ${uploadCommand(uploadedFile, details)}`,
+    );
+  }
+
+  try {
+    await client.updateActivity(activityId, details);
+  } catch (e) {
+    const inner = e instanceof AppError && e.hint ? ` ${e.hint}` : "";
+    throw new AppError(
+      `The merged ride was uploaded (${client.activityUrl(activityId)}), but setting its name/description/sport type failed: ${(e as Error).message}`,
+      `Do NOT upload it again — just edit the activity on Strava by hand.${inner}`,
       { cause: e },
     );
   }
 
   ui.info(`Done: ${client.activityUrl(activityId)}`);
-  return { status: "merged", backupDir, mergedFile, summary, activityId, deleted };
+  return { status: "merged", backupDir, mergedFile: uploadedFile, summary, activityId, deleted };
 }
 
 /** Strava sometimes serves originals gzipped (e.g. files uploaded as .fit.gz). */

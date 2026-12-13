@@ -25,7 +25,7 @@
 import ky, { type KyInstance } from "ky";
 import { z } from "zod";
 import { AppError, DuplicateUploadError, NotLoggedInError, StravaChangedError } from "../errors.ts";
-import type { StravaClient, UploadResult } from "../merge-flow.ts";
+import type { ActivityDetails, StravaClient, UploadResult } from "../merge-flow.ts";
 import type { ActivitySummary } from "../select.ts";
 import { inputValue, metaContent } from "./html.ts";
 import type { Session } from "./session.ts";
@@ -215,11 +215,8 @@ export class StravaWeb implements StravaClient {
     }
   }
 
-  /** Uploads like the web uploader (strava.com/upload/select) does, waits for processing, then sets name etc. */
-  async uploadFit(
-    bytes: Uint8Array,
-    meta: { filename: string; name: string; description?: string; sportType?: string },
-  ): Promise<UploadResult> {
+  /** Uploads like the web uploader (strava.com/upload/select) does and waits until Strava created the activity. */
+  async uploadFit(bytes: Uint8Array, meta: { filename: string }): Promise<UploadResult> {
     const what = "POST /upload/files";
     const token = await this.csrfToken();
     const form = new FormData();
@@ -236,23 +233,17 @@ export class StravaWeb implements StravaClient {
     const uploadId = started[0]!.id;
     this.#log(`Upload ${uploadId} accepted, waiting for Strava to process it…`);
 
-    const activityId = await this.#waitForUpload(started[0]!);
-    const details = { name: meta.name, description: meta.description, sportType: undefined as string | undefined };
-    if (meta.sportType) {
-      const created = await this.getActivity(activityId);
-      if (created && created.sportType !== meta.sportType) details.sportType = meta.sportType;
-    }
-    await this.updateActivity(activityId, details);
-    return { activityId };
+    return { activityId: await this.#waitForUpload(started[0]!) };
   }
 
   async #waitForUpload(initial: UploadStatus): Promise<string> {
     const deadline = Date.now() + this.#uploadTimeoutMs;
     let status = initial;
     for (;;) {
+      // Errors first: a duplicate status might carry the id of the EXISTING activity.
+      if (status.error || status.workflow === "error" || status.workflow === "duplicate") throw uploadFailed(status);
       const activityId = status.activity?.id ?? status.activity_id ?? undefined;
       if (activityId) return activityId;
-      if (status.error || status.workflow === "error" || status.workflow === "duplicate") throw uploadFailed(status);
       if (Date.now() > deadline) {
         throw new AppError(
           `Upload ${status.id} was not processed within ${this.#uploadTimeoutMs / 1000}s (last state: ${status.workflow ?? "unknown"}).`,
@@ -271,7 +262,7 @@ export class StravaWeb implements StravaClient {
   }
 
   /** Same form the activity's "Edit" page submits. Only the given fields are sent/changed. */
-  async updateActivity(activityId: string, details: { name?: string; description?: string; sportType?: string }): Promise<void> {
+  async updateActivity(activityId: string, details: ActivityDetails): Promise<void> {
     const token = await this.editFormToken(activityId);
     const body = new URLSearchParams({ utf8: "✓", _method: "patch", authenticity_token: token });
     if (details.name !== undefined) body.set("activity[name]", details.name);
@@ -288,6 +279,7 @@ export class StravaWeb implements StravaClient {
     else {
       if (details.name !== undefined && after.name !== details.name) problems.push(`name is "${after.name}"`);
       if (details.sportType !== undefined && after.sportType !== details.sportType) problems.push(`sport type is ${after.sportType}`);
+      if (details.description !== undefined && (after.description ?? "") !== details.description) problems.push("description differs");
     }
     if (problems.length) throw new StravaChangedError(`${what} answered HTTP ${res.status} but ${problems.join(", ")}`, where("updateActivity"));
   }

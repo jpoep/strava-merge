@@ -3,9 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
-import { DuplicateUploadError } from "../src/errors.ts";
+import { AppError, DuplicateUploadError } from "../src/errors.ts";
 import { decodeFit } from "../src/fit/merge.ts";
-import { runMerge, type StravaClient, type Ui } from "../src/merge-flow.ts";
+import { runMerge, type ActivityDetails, type StravaClient, type Ui } from "../src/merge-flow.ts";
 import type { ActivitySummary } from "../src/select.ts";
 import { buildRideFit } from "./helpers/fit-fixtures.ts";
 
@@ -25,7 +25,10 @@ class FakeStrava implements StravaClient {
   failDeleteOf?: string;
   failUpload = false;
   uploadErrors: Error[] = [];
-  uploaded?: { bytes: Uint8Array; name: string };
+  uploaded?: { bytes: Uint8Array };
+  details?: ActivityDetails;
+  uploadedActivityId = "999";
+  failUpdate = false;
   activities: ActivitySummary[];
   constructor(activities: ActivitySummary[]) {
     this.activities = activities;
@@ -44,13 +47,18 @@ class FakeStrava implements StravaClient {
     this.calls.push(`delete ${id}`);
     if (id === this.failDeleteOf) throw new Error("HTTP 500");
   }
-  async uploadFit(bytes: Uint8Array, meta: { name: string }) {
-    this.calls.push(`upload ${meta.name}`);
-    if (this.failUpload) throw new Error("HTTP 502");
+  async uploadFit(bytes: Uint8Array) {
+    this.calls.push("upload");
+    if (this.failUpload) throw new AppError("Upload 555 was not processed within 180s.", "Check the training page — the activity may still appear.");
     const queued = this.uploadErrors.shift();
     if (queued) throw queued;
-    this.uploaded = { bytes, name: meta.name };
-    return { activityId: "999" };
+    this.uploaded = { bytes };
+    return { activityId: this.uploadedActivityId };
+  }
+  async updateActivity(id: string, details: ActivityDetails) {
+    this.calls.push(`update ${id} ${details.name}`);
+    if (this.failUpdate) throw new Error("name did not stick");
+    this.details = details;
   }
   activityUrl(id: string) {
     return `https://www.strava.com/activities/${id}`;
@@ -98,7 +106,8 @@ beforeEach(async () => {
 describe("runMerge", () => {
   it("backs up, deletes the parts and uploads the merged ride, in that order", async () => {
     const out = await runMerge(strava, ui, opts());
-    expect(strava.calls).toEqual(["list", "download 2", "download 3", "delete 2", "delete 3", "upload Zwift ride 2"]);
+    expect(strava.calls).toEqual(["list", "download 2", "download 3", "delete 2", "delete 3", "upload", "update 999 Zwift ride 2"]);
+    expect(strava.details).toEqual({ name: "Zwift ride 2", description: undefined, sportType: "VirtualRide" });
     expect(out).toMatchObject({ status: "merged", activityId: "999", deleted: ["2", "3"] });
     if (out.status !== "merged") throw new Error();
     expect(await readdir(out.backupDir)).toEqual(["activities.json", "merged.fit", "original-2.fit", "original-3.fit"].sort());
@@ -134,7 +143,7 @@ describe("runMerge", () => {
     ui.confirmAnswer = false; // must not be asked
     const out = await runMerge(strava, ui, { ...opts(), yes: true, name: "Watopia (merged)" });
     expect(out.status).toBe("merged");
-    expect(strava.uploaded!.name).toBe("Watopia (merged)");
+    expect(strava.details!.name).toBe("Watopia (merged)");
   });
 
   it("stops before uploading when a delete fails", async () => {
@@ -146,8 +155,9 @@ describe("runMerge", () => {
   it("tells the user how to recover when the upload fails after deleting", async () => {
     strava.failUpload = true;
     const err = await runMerge(strava, ui, opts()).catch((e) => e);
-    expect(err.message).toMatch(/originals were deleted, but uploading the merged ride failed: HTTP 502/);
-    expect(err.hint).toMatch(/strava-merge upload .*merged\.fit --name "Zwift ride 2"/);
+    expect(err.message).toMatch(/originals were deleted, but uploading the merged ride failed: Upload 555 was not processed/);
+    expect(err.hint).toMatch(/may still appear/); // inner hint kept
+    expect(err.hint).toMatch(/strava-merge upload \S*merged\.fit --name 'Zwift ride 2' --sport-type VirtualRide/);
   });
 
   it("accepts gzipped originals", async () => {
@@ -164,7 +174,7 @@ describe("runMerge", () => {
   it("uses the name the user typed", async () => {
     ui.nameAnswer = "Zwift (5 worlds)";
     await runMerge(strava, ui, opts());
-    expect(strava.uploaded!.name).toBe("Zwift (5 worlds)");
+    expect(strava.details!.name).toBe("Zwift (5 worlds)");
   });
 
   describe("parts in different Zwift worlds", () => {
@@ -213,5 +223,30 @@ describe("runMerge", () => {
     strava.uploadErrors = [new DuplicateUploadError("duplicate of activity 12345")];
     await expect(runMerge(strava, ui, opts())).rejects.toThrow(/uploading the merged ride failed: Strava rejected the merged upload as a duplicate/);
     expect(strava.calls.filter((c) => c.startsWith("upload"))).toHaveLength(1);
+  });
+
+  it("does not call a successful upload a failure when only setting the name fails", async () => {
+    strava.failUpdate = true;
+    const err = await runMerge(strava, ui, opts()).catch((e) => e);
+    expect(err.message).toMatch(/merged ride was uploaded \(https:\/\/www\.strava\.com\/activities\/999\), but setting its name/);
+    expect(err.hint).toMatch(/Do NOT upload it again/);
+  });
+
+  it("refuses an upload result that points at a deleted part", async () => {
+    strava.uploadedActivityId = "2";
+    await expect(runMerge(strava, ui, opts())).rejects.toThrow(/reported the upload as activity 2, which is one of the parts/);
+    expect(strava.calls.some((c) => c.startsWith("update"))).toBe(false);
+  });
+
+  it("points recovery at the shifted file if the retry fails too", async () => {
+    strava.uploadErrors = [new DuplicateUploadError("duplicate of activity 2"), new DuplicateUploadError("duplicate of activity 2")];
+    const err = await runMerge(strava, ui, opts()).catch((e) => e);
+    expect(err.hint).toMatch(/strava-merge upload \S*merged-shifted\.fit/);
+  });
+
+  it("quotes names safely for the shell", async () => {
+    strava.failUpload = true;
+    const err = await runMerge(strava, ui, { ...opts(), name: "It's $HOME `rm`" }).catch((e) => e);
+    expect(err.hint).toContain(`--name 'It'\\''s $HOME \`rm\`'`);
   });
 });

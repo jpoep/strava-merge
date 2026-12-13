@@ -170,8 +170,8 @@ describe("uploadFit", () => {
     );
   });
 
-  it("uploads like the web uploader, polls until done, then sets the name", async () => {
-    const result = await web.uploadFit(new Uint8Array([9, 9, 9]), { filename: "merged.fit", name: "Watopia merged", description: "two parts", sportType: "VirtualRide" });
+  it("uploads like the web uploader and polls until the activity exists", async () => {
+    const result = await web.uploadFit(new Uint8Array([9, 9, 9]), { filename: "merged.fit" });
     expect(result).toEqual({ activityId: "777" });
 
     const post = req("POST", "/upload/files")[0]!;
@@ -184,49 +184,62 @@ describe("uploadFit", () => {
 
     expect(req("GET", "/upload/progress.json")[0]!.query.get("ids[]")).toBe("555");
     expect(progressCalls).toBe(2);
+    expect(renamed).toEqual({}); // upload alone doesn't touch the activity
+  });
+
+  it("updateActivity submits the edit form and verifies the result", async () => {
+    fake.on("GET /athlete/training_activities/777", (r, res) =>
+      json(
+        trainingActivity({
+          id: 777,
+          name: renamed["activity[name]"] ?? "Morning Ride",
+          sport_type: renamed["activity[sport_type]"] ?? "Ride",
+          description: renamed["activity[description]"] ?? null,
+        }),
+      )(r, res),
+    );
+    await web.updateActivity("777", { name: "Watopia merged", description: "two parts", sportType: "VirtualRide" });
     expect(renamed).toEqual({
       utf8: "✓",
       _method: "patch",
       authenticity_token: "edit-tok",
       "activity[name]": "Watopia merged",
       "activity[description]": "two parts",
+      "activity[sport_type]": "VirtualRide",
     });
-  });
-
-  it("corrects the sport type if Strava classified the upload differently", async () => {
-    fake.on("GET /athlete/training_activities/777", (r, res) =>
-      json(trainingActivity({ id: 777, name: renamed["activity[name]"] ?? "Morning Ride", sport_type: renamed["activity[sport_type]"] ?? "Ride" }))(r, res),
-    );
-    await web.uploadFit(new Uint8Array([1]), { filename: "m.fit", name: "X", sportType: "VirtualRide" });
-    expect(renamed["activity[sport_type]"]).toBe("VirtualRide");
   });
 
   it("accepts the {progress: [...]} wrapper and activity_id field variants", async () => {
     fake.on("GET /upload/progress.json", json({ progress: [{ id: "555", workflow: "complete", activity_id: "777" }] }));
-    await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit", name: "X" })).resolves.toEqual({ activityId: "777" });
+    await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit" })).resolves.toEqual({ activityId: "777" });
   });
 
   it("explains duplicate rejections", async () => {
     fake.on("GET /upload/progress.json", json([{ id: 555, workflow: "error", error: "merged.fit duplicate of activity 123", activity: null }]));
-    const err = await web.uploadFit(new Uint8Array([1]), { filename: "m.fit", name: "X" }).catch((e) => e);
+    const err = await web.uploadFit(new Uint8Array([1]), { filename: "m.fit" }).catch((e) => e);
     expect(err.message).toMatch(/rejected the merged upload as a duplicate: merged.fit duplicate of activity 123/);
     expect(err.hint).toMatch(/start time/);
   });
 
   it("fails loudly if the rename does not stick", async () => {
     fake.on("POST /activities/777", redirect("/activities/777")); // ignores the form
-    await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit", name: "Wanted" })).rejects.toThrow(/name is "Morning Ride"/);
+    await expect(web.updateActivity("777", { name: "Wanted" })).rejects.toThrow(/name is "Morning Ride"/);
+  });
+
+  it("checks errors before success: a duplicate status carrying an existing activity id is an error", async () => {
+    fake.on("GET /upload/progress.json", json([{ id: 555, workflow: "error", error: "duplicate of activity 123", activity: { id: 123 } }]));
+    await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit" })).rejects.toThrow(/duplicate of activity 123/);
   });
 
   it("times out with a pointer to the training page", async () => {
     fake.on("GET /upload/progress.json", json([{ id: 555, workflow: "processing", error: null, activity: null }]));
     web = new StravaWeb({ session: web.session, baseUrl: fake.url, pollIntervalMs: 1, uploadTimeoutMs: 20 });
-    await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit", name: "X" })).rejects.toThrow(/was not processed within/);
+    await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit" })).rejects.toThrow(/was not processed within/);
   });
 
   it("reports rate limiting", async () => {
     fake.on("POST /upload/files", json({ error: "max uploads exceeded" }, 429));
-    await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit", name: "X" })).rejects.toThrow(/too many uploads/);
+    await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit" })).rejects.toThrow(/too many uploads/);
   });
 });
 

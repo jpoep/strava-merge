@@ -102,11 +102,17 @@ program
   .command("upload <file>")
   .description("Upload a FIT file (e.g. a merged.fit from the backups folder) and name it")
   .requiredOption("-n, --name <name>", "activity name")
-  .option("--sport-type <type>", "make sure the activity gets this sport type", "VirtualRide")
-  .action(async (file: string, opts: { name: string; sportType: string }) => {
+  .option("--sport-type <type>", "set this sport type (e.g. VirtualRide); default: whatever Strava detects")
+  .option("--description <text>", "activity description")
+  .action(async (file: string, opts: { name: string; sportType?: string; description?: string }) => {
     const bytes = new Uint8Array(await readFile(file));
-    const { activityId } = await withStrava((web) => web.uploadFit(bytes, { filename: basename(file), name: opts.name, sportType: opts.sportType }));
-    log(pc.green(`✓ Uploaded: https://www.strava.com/activities/${activityId}`));
+    const activityId = await withStrava(async (web) => {
+      const { activityId } = await web.uploadFit(bytes, { filename: basename(file) });
+      log(`Uploaded as ${web.activityUrl(activityId)}, setting details…`);
+      await web.updateActivity(activityId, { name: opts.name, sportType: opts.sportType, description: opts.description });
+      return activityId;
+    });
+    log(pc.green(`✓ Done: https://www.strava.com/activities/${activityId}`));
   });
 
 program
