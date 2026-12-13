@@ -129,3 +129,7 @@ DEBUG=1 strava-merge …   # also print the cause of errors
 
 `npm i -g` won't work because Node refuses to strip TypeScript types inside
 `node_modules`. `npm link` symlinks the repo instead, which is fine.
+
+## License
+
+MIT, see [LICENSE](LICENSE). `test/fixtures/zwift-turbo.fit` is from FITfileR (Artistic-2.0), see `test/fixtures/README.md`.
