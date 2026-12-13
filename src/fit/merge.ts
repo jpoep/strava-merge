@@ -87,6 +87,7 @@ const M = {
   LAP: mesgNum("LAP"),
   RECORD: mesgNum("RECORD"),
   HRV: mesgNum("HRV"),
+  DEVICE_INFO: mesgNum("DEVICE_INFO"),
   DEVELOPER_DATA_ID: mesgNum("DEVELOPER_DATA_ID"),
   FIELD_DESCRIPTION: mesgNum("FIELD_DESCRIPTION"),
 } as const;
@@ -226,6 +227,8 @@ export function mergeFits(inputs: FitInput[], options: MergeOptions = {}): Merge
       }
       const isTimed = original.timestamp !== undefined;
       if (partIndex > 0 && !isTimed && !UNTIMED_DATA_MESSAGES.has(num)) continue; // settings: first file only
+      // Every part describes the same recording device (Zwift even stamps it with a bogus 2015 date); keep one.
+      if (partIndex > 0 && num === M.DEVICE_INFO && original.deviceIndex === "creator") continue;
 
       const fields: Fields = { ...original };
       if (num === M.RECORD) {
@@ -388,11 +391,12 @@ function mergeActivity(parts: DecodedFit[], session: Fields): Fields {
     eventType: "stop",
   };
   // Keep the device's UTC offset: local_timestamp is a plain FIT-epoch number in local time.
+  // Zwift writes 0 here, which is no offset at all, so only carry plausible offsets over.
   const a = parts[0]!.activity;
   const aTs = asDate(a?.timestamp);
   if (a && aTs && typeof a.localTimestamp === "number") {
     const utcOffsetS = a.localTimestamp - toFitSeconds(aTs);
-    out.localTimestamp = toFitSeconds(timestamp) + utcOffsetS;
+    if (Math.abs(utcOffsetS) <= MAX_UTC_OFFSET_S) out.localTimestamp = toFitSeconds(timestamp) + utcOffsetS;
   }
   return out;
 }
@@ -415,5 +419,6 @@ export function haversineKm(a: LatLon, b: LatLon): number {
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 
+const MAX_UTC_OFFSET_S = 14 * 3600;
 const toFitSeconds = (d: Date) => Math.round((d.getTime() - Utils.FIT_EPOCH_MS) / 1000);
 const asDate = (v: unknown): Date | undefined => (v instanceof Date ? v : undefined);
