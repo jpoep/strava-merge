@@ -37,27 +37,28 @@ function enterPressed(): { promise: Promise<void>; close: () => void } {
 }
 
 /**
- * Opens the user's own Chromium-family browser (NOT automated, so Google
- * sign-in works) on the Strava login page, waits until Strava shows the
- * dashboard (or the user presses Enter), and returns the session.
- * See system-browser.ts for how this avoids automation detection.
+ * Opens the user's own Chromium-family browser as a plain process (no
+ * automation, no debugging port, so Google sign-in works) on the Strava login
+ * page, waits until the user closes it (or presses Enter), then reads the
+ * cookies. See system-browser.ts for the details.
  */
 export async function loginInteractively(log: (msg: string) => void): Promise<Session> {
   const browserPath = await findBrowser();
   log(`Opening ${browserPath} — log in to Strava there (Google sign-in works).`);
-  log("The window closes by itself once Strava shows your dashboard. If it doesn't, press Enter here while still logged in.");
+  log("When Strava shows your dashboard, close the browser window (or press Enter here).");
   const enter = enterPressed();
   try {
     const { cookies, userAgent } = await harvestCookiesFromBrowser({
       browserPath,
       profileDir: paths.browserProfileDir,
       startUrl: `${STRAVA_BASE_URL}/login`,
-      isLoggedIn: (url) => url.hostname === new URL(STRAVA_BASE_URL).hostname && url.pathname.startsWith("/dashboard"),
       userDone: enter.promise,
     });
     const jar = jarFromBrowserCookies(cookies);
-    if (!(await jar.store.getAllCookies()).some((c) => c.key === "_strava4_session")) {
-      throw new AppError("No Strava session cookie found in the browser.", "Make sure you were logged in to Strava before the window closed.");
+    // `_strava4_session` may be gone if the browser dropped session cookies; the remember-me cookie can re-create it.
+    const names = new Set((await jar.store.getAllCookies()).map((c) => c.key));
+    if (!names.has("_strava4_session") && !names.has("strava_remember_token")) {
+      throw new AppError("No Strava login cookies found in the browser.", "Make sure Strava showed your dashboard before you closed the window.");
     }
     return { jar, userAgent };
   } finally {

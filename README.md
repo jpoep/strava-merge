@@ -44,9 +44,11 @@ strava-merge login                # log in (Google sign-in works) in the browser
 
 ### Logging in
 
-`strava-merge login` opens your own Chrome/Chromium/Brave/Edge as a normal,
-non-automated window with a separate profile, so Google sign-in works there.
-The window closes by itself once Strava shows your dashboard. The profile is
+`strava-merge login` opens your own Chrome/Chromium/Brave/Edge with a separate
+profile, started exactly as if you had launched it yourself: no automation and
+no debugging port, so Google sign-in works. Log in, and once Strava shows your
+dashboard, close the window (or press Enter in the terminal). The tool then
+reopens that profile invisibly for a moment to read the cookies. The profile is
 kept in `~/.local/share/strava-merge/browser-profile`, so the next login is
 usually one click. Set `STRAVA_MERGE_BROWSER=/path/to/browser` to pick a
 specific browser.
@@ -90,7 +92,7 @@ the tool uses the website's own endpoints with your browser session:
 
 | Step | Request | Code |
 | --- | --- | --- |
-| Login | Your own browser, started without automation (Google blocks automated ones); cookies are read via its DevTools port afterwards | `src/strava/system-browser.ts` |
+| Login | Your own browser, started plainly (Google blocks automated ones and ones with a debugging port); afterwards the profile is reopened headless to read the cookies | `src/strava/system-browser.ts` |
 | List | `GET /athlete/training_activities?page=N` (XHR, JSON) | `StravaWeb.listRecentActivities` |
 | Download | `GET /activities/{id}/export_original` | `StravaWeb.downloadOriginal` |
 | CSRF | `<meta name="csrf-token">` from `GET /upload/select` | `StravaWeb.csrfToken` |
