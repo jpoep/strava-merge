@@ -96,6 +96,18 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
   const recent = await client.listRecentActivities();
   const selection = selectSameDay(recent, { date: opts.date, sportTypes: opts.sportTypes });
   if (!selection) return { status: "nothing-to-merge", reason: "No virtual rides among your recent activities." };
+  if (opts.date && recent.length > 0 && recent.every((a) => a.startLocal.slice(0, 10) >= opts.date!)) {
+    ui.warn(`The scanned activities don't reach back before ${opts.date}, so some rides of that day may be missing. Use --pages to scan more.`);
+  }
+  if (!opts.date && selection.date !== selection.latestDate) {
+    if (opts.yes) {
+      return {
+        status: "nothing-to-merge",
+        reason: `Your latest ride day (${selection.latestDate}) has a single ride. Pass --date ${selection.date} to merge the rides of ${selection.date}.`,
+      };
+    }
+    ui.warn(`Your latest ride day (${selection.latestDate}) has a single ride; offering ${selection.date} instead.`);
+  }
   if (selection.activities.length < 2) {
     return {
       status: "nothing-to-merge",
@@ -120,6 +132,10 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
 
   let dropGps = opts.dropGps;
   let { bytes, summary } = mergeFits(inputs, { dropGps });
+  warnAboutCrops(chosen, summary, ui);
+  if (opts.yes && dropGps === undefined && summary.jumpsKm.some((km) => km !== undefined && km > WORLD_JUMP_KM)) {
+    ui.warn("The parts are in different places (different Zwift worlds?); keeping their GPS. Use --drop-gps to remove it.");
+  }
   if (opts.dropGps === undefined && !opts.yes && summary.jumpsKm.some((km) => km !== undefined && km > WORLD_JUMP_KM)) {
     ui.warn(
       "The parts are in different places (different Zwift worlds?). Keeping GPS means Strava draws straight lines between them " +
@@ -207,6 +223,24 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
 
   ui.info(`Done: ${client.activityUrl(activityId)}`);
   return { status: "merged", backupDir, mergedFile: uploadedFile, summary, activityId, deleted };
+}
+
+/**
+ * export_original returns the file as uploaded, so a ride cropped on Strava
+ * gets its cropped part back when merged. Warn if file and listing disagree.
+ */
+function warnAboutCrops(chosen: ActivitySummary[], summary: MergeSummary, ui: Ui): void {
+  for (const a of chosen) {
+    const part = summary.parts.find((p) => p.label === `activity ${a.id}`);
+    if (!part) continue;
+    const fileS = (part.end.getTime() - part.start.getTime()) / 1000;
+    if (Math.abs(fileS - a.elapsedS) > 60) {
+      ui.warn(
+        `Activity ${a.id} lasts ${hms(a.elapsedS)} on Strava but its original file covers ${hms(fileS)} — was it cropped on Strava? ` +
+          "The merge uses the full original file.",
+      );
+    }
+  }
 }
 
 /** Strava sometimes serves originals gzipped (e.g. files uploaded as .fit.gz). */

@@ -128,10 +128,38 @@ describe("runMerge", () => {
     expect(strava.calls.some((c) => c.startsWith("delete") || c.startsWith("upload"))).toBe(false);
   });
 
-  it("reports nothing to merge when the latest day has a single virtual ride", async () => {
-    strava.activities = [activity("4", "2026-12-14T08:00:00"), ...strava.activities];
+  it("reports nothing to merge when no day has two virtual rides", async () => {
+    strava.activities = [activity("4", "2026-12-14T08:00:00"), activity("1", "2026-12-12T08:00:00")];
     expect(await runMerge(strava, ui, opts())).toEqual({ status: "nothing-to-merge", reason: "Only 1 matching activity on 2026-12-14." });
     expect(strava.calls).toEqual(["list"]);
+  });
+
+  it("offers an earlier day when the latest has a single ride, and says so", async () => {
+    strava.activities = [activity("4", "2026-12-14T08:00:00"), ...strava.activities];
+    const out = await runMerge(strava, ui, opts());
+    expect(out.status).toBe("merged");
+    expect(ui.log.join("\n")).toMatch(/latest ride day \(2026-12-14\) has a single ride; offering 2026-12-13/);
+  });
+
+  it("with --yes, refuses to fall back to an earlier day without --date", async () => {
+    strava.activities = [activity("4", "2026-12-14T08:00:00"), ...strava.activities];
+    const out = await runMerge(strava, ui, { ...opts(), yes: true });
+    expect(out).toEqual({
+      status: "nothing-to-merge",
+      reason: "Your latest ride day (2026-12-14) has a single ride. Pass --date 2026-12-13 to merge the rides of 2026-12-13.",
+    });
+    expect((await runMerge(strava, ui, { ...opts(), yes: true, date: "2026-12-13" })).status).toBe("merged");
+  });
+
+  it("warns when an original file is longer than the activity on Strava (cropped)", async () => {
+    strava.activities = strava.activities.map((a) => (a.id === "3" ? { ...a, elapsedS: 300 } : a));
+    await runMerge(strava, ui, { ...opts(), dryRun: true });
+    expect(ui.log.join("\n")).toMatch(/WARN Activity 3 lasts 0:05:00 on Strava but its original file covers 0:10:00/);
+  });
+
+  it("warns when --date may not be fully covered by the scanned pages", async () => {
+    await runMerge(strava, ui, { ...opts(), dryRun: true, date: "2026-12-12" });
+    expect(ui.log.join("\n")).toMatch(/don't reach back before 2026-12-12/);
   });
 
   it("reports nothing to merge when the user deselects down to one", async () => {
