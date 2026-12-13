@@ -58,6 +58,13 @@ export interface MergeSummary {
   laps: number;
   /** Pause between consecutive parts, in seconds. */
   gapsS: number[];
+  /**
+   * Straight-line distance (km) between where one part's GPS track ends and the
+   * next one starts. Large values mean different Zwift worlds: Strava will draw
+   * a line across the map between them. Undefined if a part has no GPS.
+   */
+  jumpsKm: (number | undefined)[];
+  gpsDropped: boolean;
   sport: string;
   subSport: string | undefined;
 }
@@ -136,7 +143,15 @@ export function decodeFit({ label, bytes }: FitInput): DecodedFit {
   return { label, messages, devFields, session, activity, start, end, recordCount: recordTimes.length };
 }
 
-export function mergeFits(inputs: FitInput[]): MergeResult {
+export interface MergeOptions {
+  /** Remove all positions (map + segments) from the merged file. */
+  dropGps?: boolean;
+}
+
+/** Fields that carry a position; removed by `dropGps`. */
+const POSITION_FIELD = /^(positionLat|positionLong|startPositionLat|startPositionLong|endPositionLat|endPositionLong|necLat|necLong|swcLat|swcLong|gpsAccuracy)$/;
+
+export function mergeFits(inputs: FitInput[], options: MergeOptions = {}): MergeResult {
   if (inputs.length < 2) throw new MergeError(`Need at least two FIT files to merge, got ${inputs.length}.`);
   const parts = inputs.map(decodeFit).sort((a, b) => a.start.getTime() - b.start.getTime());
 
@@ -224,6 +239,7 @@ export function mergeFits(inputs: FitInput[]): MergeResult {
       }
       if (num === M.LAP) fields.messageIndex = lapIndex++;
       if (original.developerFields) fields.developerFields = remapDevFields(original.developerFields as Fields, keyMap, part.label);
+      if (options.dropGps) for (const k of Object.keys(fields)) if (POSITION_FIELD.test(k)) delete fields[k];
       write(num, fields);
     }
 
@@ -231,6 +247,7 @@ export function mergeFits(inputs: FitInput[]): MergeResult {
   });
 
   const session = mergeSessions(parts.map((p) => p.session), lapIndex);
+  if (options.dropGps) for (const k of Object.keys(session)) if (POSITION_FIELD.test(k)) delete session[k];
   write(M.SESSION, session);
   write(M.ACTIVITY, mergeActivity(parts, session));
 
@@ -245,6 +262,12 @@ export function mergeFits(inputs: FitInput[]): MergeResult {
     records: parts.reduce((n, p) => n + p.recordCount, 0),
     laps: lapIndex,
     gapsS: parts.slice(1).map((p, i) => (p.start.getTime() - parts[i]!.end.getTime()) / 1000),
+    jumpsKm: parts.slice(1).map((p, i) => {
+      const from = trackEnds(parts[i]!).last;
+      const to = trackEnds(p).first;
+      return from && to ? haversineKm(from, to) : undefined;
+    }),
+    gpsDropped: !!options.dropGps,
     sport,
     subSport,
   };
@@ -372,6 +395,24 @@ function mergeActivity(parts: DecodedFit[], session: Fields): Fields {
     out.localTimestamp = toFitSeconds(timestamp) + utcOffsetS;
   }
   return out;
+}
+
+type LatLon = { lat: number; lon: number };
+const SEMICIRCLE_TO_DEG = 180 / 2 ** 31;
+
+function trackEnds(part: DecodedFit): { first?: LatLon; last?: LatLon } {
+  const points = part.messages
+    .filter((m) => m.num === M.RECORD && typeof m.fields.positionLat === "number" && typeof m.fields.positionLong === "number")
+    .map((m) => ({ lat: (m.fields.positionLat as number) * SEMICIRCLE_TO_DEG, lon: (m.fields.positionLong as number) * SEMICIRCLE_TO_DEG }));
+  return { first: points[0], last: points.at(-1) };
+}
+
+export function haversineKm(a: LatLon, b: LatLon): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 
 const toFitSeconds = (d: Date) => Math.round((d.getTime() - Utils.FIT_EPOCH_MS) / 1000);

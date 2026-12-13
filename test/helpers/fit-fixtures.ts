@@ -16,6 +16,8 @@ export interface RideSpec {
   sport?: string;
   subSport?: string;
   manufacturer?: string;
+  /** Start coordinates in degrees (default: Watopia). */
+  origin?: { lat: number; lon: number };
   /** Number of equally long laps. */
   laps?: number;
   /** Adds a developer field (e.g. a Connect IQ app) to every record. */
@@ -38,6 +40,7 @@ export function buildRideFit(spec: RideSpec): Uint8Array {
     manufacturer = "zwift",
     laps = 1,
     developerField,
+    origin = { lat: LAT0, lon: LON0 },
   } = spec;
   const end = new Date(start.getTime() + durationS * 1000);
   const at = (s: number) => new Date(start.getTime() + s * 1000);
@@ -83,8 +86,8 @@ export function buildRideFit(spec: RideSpec): Uint8Array {
   for (let s = 0; s <= durationS; s++) {
     const record: Record<string, unknown> = {
       timestamp: at(s),
-      positionLat: toSemicircles(LAT0 + s * 0.00001),
-      positionLong: toSemicircles(LON0 + s * 0.00001),
+      positionLat: toSemicircles(origin.lat + s * 0.00001),
+      positionLong: toSemicircles(origin.lon + s * 0.00001),
       distance: s * speed,
       speed,
       power,

@@ -142,3 +142,28 @@ describe("decodeFit", () => {
     expect(d.recordCount).toBe(61);
   });
 });
+
+describe("GPS across Zwift worlds", () => {
+  const RICHMOND = { lat: 37.54, lon: -77.43 };
+  const INNSBRUCK = { lat: 47.26, lon: 11.39 };
+  const a = { label: "Richmond", bytes: buildRideFit({ start: T0, durationS: 60, origin: RICHMOND }) };
+  const b = { label: "Innsbruck", bytes: buildRideFit({ start: after(120), durationS: 60, origin: INNSBRUCK }) };
+
+  it("reports the jump between worlds", () => {
+    const { summary } = mergeFits([a, b]);
+    expect(summary.jumpsKm[0]).toBeCloseTo(6972, -1); // Richmond → Innsbruck
+    expect(summary.gpsDropped).toBe(false);
+  });
+
+  it("reports no meaningful jump within the same world", () => {
+    const c = { label: "Richmond 2", bytes: buildRideFit({ start: after(120), durationS: 60, origin: RICHMOND }) };
+    expect(mergeFits([a, c]).summary.jumpsKm[0]).toBeLessThan(1);
+  });
+
+  it("can drop all positions", () => {
+    const m = readBack(mergeFits([a, b], { dropGps: true }).bytes);
+    expect(m.recordMesgs!.some((r) => r.positionLat !== undefined || r.positionLong !== undefined)).toBe(false);
+    expect(m.sessionMesgs![0]!.startPositionLat).toBeUndefined();
+    expect(m.recordMesgs![0]!.power).toBe(200); // everything else stays
+  });
+});
