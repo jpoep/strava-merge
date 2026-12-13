@@ -24,7 +24,7 @@
  */
 import ky, { type KyInstance } from "ky";
 import { z } from "zod";
-import { AppError, NotLoggedInError, StravaChangedError } from "../errors.ts";
+import { AppError, DuplicateUploadError, NotLoggedInError, StravaChangedError } from "../errors.ts";
 import type { StravaClient, UploadResult } from "../merge-flow.ts";
 import type { ActivitySummary } from "../select.ts";
 import { inputValue, metaContent } from "./html.ts";
@@ -336,12 +336,7 @@ export class StravaWeb implements StravaClient {
 
 function uploadFailed(status: UploadStatus): AppError {
   const msg = status.error || `workflow "${status.workflow}"`;
-  if (/duplicate/i.test(msg) || status.workflow === "duplicate") {
-    return new AppError(
-      `Strava rejected the merged upload as a duplicate: ${msg}`,
-      "Strava matches duplicates by start time. Make sure all original parts are deleted (also check https://www.strava.com/athlete/training), then retry the upload.",
-    );
-  }
+  if (/duplicate/i.test(msg) || status.workflow === "duplicate") return new DuplicateUploadError(msg);
   return new AppError(`Strava could not process the upload: ${msg}`);
 }
 

@@ -229,3 +229,12 @@ describe("uploadFit", () => {
     await expect(web.uploadFit(new Uint8Array([1]), { filename: "m.fit", name: "X" })).rejects.toThrow(/too many uploads/);
   });
 });
+
+describe("DuplicateUploadError", () => {
+  it("extracts the duplicated activity id from Strava's message variants", async () => {
+    const { DuplicateUploadError } = await import("../src/errors.ts");
+    expect(new DuplicateUploadError("test.fit duplicate of activity 14296882").duplicateOf).toBe("14296882");
+    expect(new DuplicateUploadError("duplicate of <a href='/activities/987'>Morning Ride</a>").duplicateOf).toBe("987");
+    expect(new DuplicateUploadError("duplicate").duplicateOf).toBeUndefined();
+  });
+});

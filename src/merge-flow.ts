@@ -18,7 +18,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { AppError } from "./errors.ts";
+import { AppError, DuplicateUploadError } from "./errors.ts";
 import { hms } from "./format.ts";
 import { mergeFits, type MergeSummary } from "./fit/merge.ts";
 import { mergedDescription, mergedName, selectSameDay, type ActivitySummary } from "./select.ts";
@@ -100,13 +100,17 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
     inputs.push({ label: `activity ${a.id}`, bytes });
   }
 
-  let { bytes, summary } = mergeFits(inputs, { dropGps: opts.dropGps });
+  let dropGps = opts.dropGps;
+  let { bytes, summary } = mergeFits(inputs, { dropGps });
   if (opts.dropGps === undefined && !opts.yes && summary.jumpsKm.some((km) => km !== undefined && km > WORLD_JUMP_KM)) {
     ui.warn(
       "The parts are in different places (different Zwift worlds?). Keeping GPS means Strava draws straight lines between them " +
         "and may count the jump as distance; dropping GPS removes the map and segment matching.",
     );
-    if (await ui.confirm("Drop GPS from the merged ride?")) ({ bytes, summary } = mergeFits(inputs, { dropGps: true }));
+    if (await ui.confirm("Drop GPS from the merged ride?")) {
+      dropGps = true;
+      ({ bytes, summary } = mergeFits(inputs, { dropGps }));
+    }
   }
   const mergedFile = join(backupDir, "merged.fit");
   await writeFile(mergedFile, bytes);
@@ -137,15 +141,20 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
     }
   }
 
+  const meta = { filename: `merged-${selection.date}.fit`, name, description: mergedDescription(chosen), sportType: chosen[0]!.sportType };
   let activityId: string;
   try {
     ui.info("Uploading merged ride…");
-    ({ activityId } = await client.uploadFit(bytes, {
-      filename: `merged-${selection.date}.fit`,
-      name,
-      description: mergedDescription(chosen),
-      sportType: chosen[0]!.sportType,
-    }));
+    try {
+      ({ activityId } = await client.uploadFit(bytes, meta));
+    } catch (e) {
+      // Strava may still match the start time of a part we just deleted ("Recently deleted" keeps them for 30 days).
+      if (!(e instanceof DuplicateUploadError && e.duplicateOf && deleted.includes(e.duplicateOf))) throw e;
+      ui.warn(`Strava still matches the deleted activity ${e.duplicateOf}; retrying with all timestamps shifted by 1 second…`);
+      const shifted = mergeFits(inputs, { dropGps, shiftS: 1 }).bytes;
+      await writeFile(join(backupDir, "merged-shifted.fit"), shifted);
+      ({ activityId } = await client.uploadFit(shifted, meta));
+    }
   } catch (e) {
     throw new AppError(
       `The originals were deleted, but uploading the merged ride failed: ${(e as Error).message}`,

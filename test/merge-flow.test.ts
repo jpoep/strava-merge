@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
+import { DuplicateUploadError } from "../src/errors.ts";
+import { decodeFit } from "../src/fit/merge.ts";
 import { runMerge, type StravaClient, type Ui } from "../src/merge-flow.ts";
 import type { ActivitySummary } from "../src/select.ts";
 import { buildRideFit } from "./helpers/fit-fixtures.ts";
@@ -22,6 +24,7 @@ class FakeStrava implements StravaClient {
   files = new Map<string, Uint8Array>();
   failDeleteOf?: string;
   failUpload = false;
+  uploadErrors: Error[] = [];
   uploaded?: { bytes: Uint8Array; name: string };
   activities: ActivitySummary[];
   constructor(activities: ActivitySummary[]) {
@@ -44,6 +47,8 @@ class FakeStrava implements StravaClient {
   async uploadFit(bytes: Uint8Array, meta: { name: string }) {
     this.calls.push(`upload ${meta.name}`);
     if (this.failUpload) throw new Error("HTTP 502");
+    const queued = this.uploadErrors.shift();
+    if (queued) throw queued;
     this.uploaded = { bytes, name: meta.name };
     return { activityId: "999" };
   }
@@ -192,5 +197,21 @@ describe("runMerge", () => {
   it("does not ask about GPS when all parts are in the same world", async () => {
     await runMerge(strava, ui, opts());
     expect(ui.questions.filter((q) => q.includes("GPS"))).toEqual([]);
+  });
+
+  it("retries once with a 1 s shift when Strava still matches a deleted part", async () => {
+    strava.uploadErrors = [new DuplicateUploadError("merged-2026-12-13.fit duplicate of <a href='/activities/2'>activity</a>")];
+    const out = await runMerge(strava, ui, opts());
+    expect(out.status).toBe("merged");
+    expect(strava.calls.filter((c) => c.startsWith("upload"))).toHaveLength(2);
+    const first = decodeFit({ label: "x", bytes: strava.uploaded!.bytes });
+    expect(first.start).toEqual(new Date("2026-12-13T07:00:01Z"));
+    expect(ui.log.join("\n")).toMatch(/still matches the deleted activity 2/);
+  });
+
+  it("does not retry duplicates of activities it did not delete", async () => {
+    strava.uploadErrors = [new DuplicateUploadError("duplicate of activity 12345")];
+    await expect(runMerge(strava, ui, opts())).rejects.toThrow(/uploading the merged ride failed: Strava rejected the merged upload as a duplicate/);
+    expect(strava.calls.filter((c) => c.startsWith("upload"))).toHaveLength(1);
   });
 });

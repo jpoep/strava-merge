@@ -37,5 +37,18 @@ export class StravaChangedError extends AppError {
   }
 }
 
+/** Strava refused an upload because it thinks the file duplicates an existing activity. */
+export class DuplicateUploadError extends AppError {
+  /** Id of the activity Strava says this duplicates, if it told us. */
+  readonly duplicateOf: string | undefined;
+  constructor(stravaMessage: string) {
+    super(
+      `Strava rejected the merged upload as a duplicate: ${stravaMessage}`,
+      "Strava matches duplicates by start time. Make sure all original parts are deleted (also check https://www.strava.com/athlete/training), then retry the upload.",
+    );
+    this.duplicateOf = /activities\/(\d+)|duplicate of (?:activity )?(\d+)/i.exec(stravaMessage)?.slice(1).find(Boolean);
+  }
+}
+
 /** The FIT files cannot be merged safely. */
 export class MergeError extends AppError {}

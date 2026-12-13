@@ -167,3 +167,16 @@ describe("GPS across Zwift worlds", () => {
     expect(m.recordMesgs![0]!.power).toBe(200); // everything else stays
   });
 });
+
+describe("shiftS", () => {
+  it("shifts every timestamp", () => {
+    const a = { label: "A", bytes: buildRideFit({ start: T0, durationS: 10 }) };
+    const b = { label: "B", bytes: buildRideFit({ start: after(20), durationS: 10 }) };
+    const { bytes, summary } = mergeFits([a, b], { shiftS: 1 });
+    const m = readBack(bytes);
+    expect(m.recordMesgs![0]!.timestamp).toEqual(after(1));
+    expect(m.sessionMesgs![0]!.startTime).toEqual(after(1));
+    expect(m.fileIdMesgs![0]!.timeCreated).toEqual(after(1));
+    expect(summary.start).toEqual(after(1));
+  });
+});

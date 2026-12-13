@@ -147,6 +147,8 @@ export function decodeFit({ label, bytes }: FitInput): DecodedFit {
 export interface MergeOptions {
   /** Remove all positions (map + segments) from the merged file. */
   dropGps?: boolean;
+  /** Shift every timestamp by this many seconds (to get past Strava's start-time duplicate check). */
+  shiftS?: number;
 }
 
 /** Fields that carry a position; removed by `dropGps`. */
@@ -178,7 +180,12 @@ export function mergeFits(inputs: FitInput[], options: MergeOptions = {}): Merge
   }
 
   const encoder = new Encoder();
-  const write = (num: number, fields: Fields) => encoder.onMesg(num, fields as Mesg);
+  const shiftMs = (options.shiftS ?? 0) * 1000;
+  const shift = (fields: Fields): Fields =>
+    shiftMs === 0
+      ? fields
+      : Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, v instanceof Date ? new Date(v.getTime() + shiftMs) : v]));
+  const write = (num: number, fields: Fields) => encoder.onMesg(num, shift(fields) as Mesg);
 
   // Developer fields: keep one global key per (developerDataIndex, fieldDefinitionNumber).
   const devKeyById = new Map<string, number>();
@@ -254,11 +261,11 @@ export function mergeFits(inputs: FitInput[], options: MergeOptions = {}): Merge
   write(M.SESSION, session);
   write(M.ACTIVITY, mergeActivity(parts, session));
 
-  const end = parts.at(-1)!.end;
+  const at = (d: Date) => new Date(d.getTime() + shiftMs);
   const summary: MergeSummary = {
-    parts: parts.map((p) => ({ label: p.label, start: p.start, end: p.end, records: p.recordCount })),
-    start: first.start,
-    end,
+    parts: parts.map((p) => ({ label: p.label, start: at(p.start), end: at(p.end), records: p.recordCount })),
+    start: at(first.start),
+    end: at(parts.at(-1)!.end),
     elapsedS: session.totalElapsedTime as number,
     timerS: session.totalTimerTime as number,
     distanceM: typeof session.totalDistance === "number" ? session.totalDistance : undefined,
