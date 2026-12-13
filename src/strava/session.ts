@@ -73,6 +73,26 @@ export async function browserCookiesFromJar(jar: CookieJar): Promise<BrowserCook
   }));
 }
 
+/** Used when we never saw the browser (pasted cookies). Any current desktop Chrome UA will do. */
+export const DEFAULT_USER_AGENT =
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+
+/**
+ * Parses a `Cookie` request header ("a=1; b=2", as copied from DevTools) into a
+ * jar scoped to strava.com. A leading "Cookie:" is tolerated.
+ */
+export function jarFromCookieHeader(header: string): CookieJar {
+  const jar = new CookieJar();
+  const value = header.trim().replace(/^cookie:\s*/i, "");
+  for (const part of value.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    const cookie = new Cookie({ key: part.slice(0, eq).trim(), value: part.slice(eq + 1).trim(), domain: "strava.com", path: "/", hostOnly: false, secure: true });
+    jar.setCookieSync(cookie, "https://www.strava.com/");
+  }
+  return jar;
+}
+
 export async function saveSession(file: string, session: Session): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const body = {

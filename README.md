@@ -21,9 +21,9 @@ Requires Node ≥ 24 (it runs the TypeScript sources directly, no build step).
 
 ```sh
 bun install
-bunx playwright install chromium  # or set STRAVA_MERGE_BROWSER=/usr/bin/chromium
+bunx playwright install chromium  # used by tests and `capture`
 bun link                          # puts `strava-merge` on your PATH (see the note at the end)
-strava-merge login                # log in by hand in the browser window that opens
+strava-merge login                # log in (Google sign-in works) in the browser window that opens
 ```
 
 ## Usage
@@ -41,6 +41,20 @@ strava-merge login                # log in by hand in the browser window that op
 | `upload <file> --name "…" [--sport-type …] [--description …]` | Upload a FIT file (recovery if a merge failed half-way; failed merges print the exact command) |
 | `merge-files a.fit b.fit -o out.fit` | Merge local files, no Strava involved |
 | `capture [url]` | Logged-in browser that records all strava.com traffic to a HAR file |
+
+### Logging in
+
+`strava-merge login` opens your own Chrome/Chromium/Brave/Edge as a normal,
+non-automated window with a separate profile, so Google sign-in works there.
+The window closes by itself once Strava shows your dashboard. The profile is
+kept in `~/.local/share/strava-merge/browser-profile`, so the next login is
+usually one click. Set `STRAVA_MERGE_BROWSER=/path/to/browser` to pick a
+specific browser.
+
+If that doesn't work, run `strava-merge login --paste-cookie`. In a browser
+where you're logged in to Strava, open DevTools → Network, reload, select the
+first request and copy the value of the `Cookie` request header. `document.cookie`
+won't work because the session cookie is HttpOnly.
 
 State lives in `~/.config/strava-merge/session.json` (cookies, mode 0600) and
 `~/.local/share/strava-merge/` (backups, captures). `STRAVA_MERGE_HOME=/some/dir`
@@ -76,7 +90,7 @@ the tool uses the website's own endpoints with your browser session:
 
 | Step | Request | Code |
 | --- | --- | --- |
-| Login | Real browser (Playwright), you log in by hand; cookies are saved | `src/strava/browser.ts` |
+| Login | Your own browser, started without automation (Google blocks automated ones); cookies are read via its DevTools port afterwards | `src/strava/system-browser.ts` |
 | List | `GET /athlete/training_activities?page=N` (XHR, JSON) | `StravaWeb.listRecentActivities` |
 | Download | `GET /activities/{id}/export_original` | `StravaWeb.downloadOriginal` |
 | CSRF | `<meta name="csrf-token">` from `GET /upload/select` | `StravaWeb.csrfToken` |
@@ -131,7 +145,8 @@ DEBUG=1 strava-merge …   # also print the cause of errors
 | `src/fit/merge.ts` | FIT merge (pure) |
 | `src/strava/web.ts` | All Strava website endpoints |
 | `src/strava/session.ts` | Cookie persistence |
-| `src/strava/browser.ts` | Playwright login + HAR capture |
+| `src/strava/browser.ts` | Login entry points + HAR capture (Playwright) |
+| `src/strava/system-browser.ts` | Starting your browser and reading its cookies |
 | `src/doctor.ts` | Self test |
 | `test/fixtures/` | A real (public) Zwift FIT file, see its README |
 

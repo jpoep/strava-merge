@@ -1,7 +1,7 @@
 /**
- * The only places we drive a real browser:
- *  - `login`: the user logs in by hand (handles captcha, 2FA, Google/Apple SSO),
- *    we just harvest the cookies afterwards.
+ * The only places we use a real browser:
+ *  - `login`: the user logs in by hand in their own, NOT automated browser
+ *    (Google blocks sign-in in automated ones), we read the cookies afterwards.
  *  - `capture`: records a HAR of the user clicking through the website, for
  *    figuring out what changed when Strava breaks one of our endpoints.
  * Everything else is plain HTTP (see web.ts), which is faster and doesn't
@@ -11,7 +11,9 @@ import { mkdir } from "node:fs/promises";
 import { createInterface } from "node:readline/promises";
 import { chromium, type Browser } from "playwright";
 import { AppError } from "../errors.ts";
-import { browserCookiesFromJar, jarFromBrowserCookies, type Session } from "./session.ts";
+import { paths } from "../paths.ts";
+import { browserCookiesFromJar, DEFAULT_USER_AGENT, jarFromBrowserCookies, jarFromCookieHeader, type Session } from "./session.ts";
+import { findBrowser, harvestCookiesFromBrowser } from "./system-browser.ts";
 import { STRAVA_BASE_URL } from "./web.ts";
 
 async function launch(): Promise<Browser> {
@@ -35,36 +37,49 @@ function enterPressed(): { promise: Promise<void>; close: () => void } {
 }
 
 /**
- * Opens a browser on the Strava login page and waits until the user has logged
- * in (detected by Strava redirecting to the dashboard, or the user pressing
- * Enter), then returns the session.
+ * Opens the user's own Chromium-family browser (NOT automated, so Google
+ * sign-in works) on the Strava login page, waits until Strava shows the
+ * dashboard (or the user presses Enter), and returns the session.
+ * See system-browser.ts for how this avoids automation detection.
  */
 export async function loginInteractively(log: (msg: string) => void): Promise<Session> {
-  const browser = await launch();
+  const browserPath = await findBrowser();
+  log(`Opening ${browserPath} — log in to Strava there (Google sign-in works).`);
+  log("The window closes by itself once Strava shows your dashboard. If it doesn't, press Enter here while still logged in.");
+  const enter = enterPressed();
   try {
-    const context = await browser.newContext();
-    const page = await context.newPage();
-    await page.goto(`${STRAVA_BASE_URL}/login`);
-    log("Log in to Strava in the browser window that just opened.");
-    log("It is detected automatically when Strava shows your dashboard — or press Enter here once you're logged in.");
-
-    const enter = enterPressed();
-    try {
-      await Promise.race([
-        page.waitForURL((url) => url.hostname === new URL(STRAVA_BASE_URL).hostname && url.pathname.startsWith("/dashboard"), {
-          timeout: 15 * 60_000,
-        }),
-        enter.promise,
-      ]);
-    } finally {
-      enter.close();
+    const { cookies, userAgent } = await harvestCookiesFromBrowser({
+      browserPath,
+      profileDir: paths.browserProfileDir,
+      startUrl: `${STRAVA_BASE_URL}/login`,
+      isLoggedIn: (url) => url.hostname === new URL(STRAVA_BASE_URL).hostname && url.pathname.startsWith("/dashboard"),
+      userDone: enter.promise,
+    });
+    const jar = jarFromBrowserCookies(cookies);
+    if (!(await jar.store.getAllCookies()).some((c) => c.key === "_strava4_session")) {
+      throw new AppError("No Strava session cookie found in the browser.", "Make sure you were logged in to Strava before the window closed.");
     }
-
-    const userAgent = await page.evaluate(() => navigator.userAgent);
-    return { jar: jarFromBrowserCookies(await context.cookies()), userAgent };
+    return { jar, userAgent };
   } finally {
-    await browser.close();
+    enter.close();
   }
+}
+
+/**
+ * Fallback without any browser automation: the user pastes the `Cookie`
+ * request header from their own browser's DevTools.
+ */
+export function sessionFromCookieHeader(header: string, userAgent = DEFAULT_USER_AGENT): Session {
+  const jar = jarFromCookieHeader(header);
+  const names = jar.getCookieStringSync(STRAVA_BASE_URL);
+  if (!/(^|; )_strava4_session=/.test(names)) {
+    throw new AppError(
+      "The pasted cookies don't contain `_strava4_session`.",
+      "Copy the whole `Cookie` request header of a strava.com page request (DevTools → Network → reload → first request → Request Headers). " +
+        "`document.cookie` doesn't work: the session cookie is HttpOnly.",
+    );
+  }
+  return { jar, userAgent };
 }
 
 /**

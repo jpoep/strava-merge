@@ -24,6 +24,10 @@ export const paths = {
   get backupsDir() {
     return join(dirs().data, "backups");
   },
+  /** Dedicated browser profile used by `strava-merge login` (keeps you signed in to Google/Strava there). */
+  get browserProfileDir() {
+    return join(dirs().data, "browser-profile");
+  },
   /** HAR recordings made by `strava-merge capture`. */
   get capturesDir() {
     return join(dirs().data, "captures");
