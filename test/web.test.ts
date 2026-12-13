@@ -114,9 +114,18 @@ describe("deleteActivity", () => {
     fake.on("GET /upload/select", html(RAILS_PAGE("csrf-abc")));
   });
 
+  /** Activity exists until the delete form was posted. */
+  const existsUntilDeleted = (id: number) => {
+    let deleted = false;
+    fake.on(`POST /activities/${id}`, (r, res) => {
+      deleted = true;
+      redirect("/athlete/training")(r, res);
+    });
+    fake.on(`GET /athlete/training_activities/${id}`, (r, res) => (deleted ? json({}, 404) : json(trainingActivity({ id })))(r, res));
+  };
+
   it("submits the Rails delete form and verifies the activity is gone", async () => {
-    fake.on("POST /activities/42", redirect("/athlete/training"));
-    fake.on("GET /athlete/training_activities/42", json({}, 404));
+    existsUntilDeleted(42);
     await web.deleteActivity("42");
     const post = req("POST", "/activities/42")[0]!;
     expect(Object.fromEntries(new URLSearchParams(post.body.toString()))).toEqual({ _method: "delete", authenticity_token: "csrf-abc" });
@@ -129,16 +138,22 @@ describe("deleteActivity", () => {
     await expect(web.deleteActivity("42")).rejects.toThrow(/answered HTTP 302 .* but the activity still exists/);
   });
 
+  it("refuses to delete when the activity isn't visible beforehand (the 404 check would prove nothing)", async () => {
+    fake.on("POST /activities/42", redirect("/athlete/training"));
+    fake.on("GET /athlete/training_activities/42", json({}, 404));
+    await expect(web.deleteActivity("42")).rejects.toThrow(/answered 404 before deleting/);
+    expect(req("POST", "/activities/42")).toHaveLength(0);
+  });
+
   it("fails loudly without a CSRF token", async () => {
+    fake.on("GET /athlete/training_activities/42", json(trainingActivity({ id: 42 })));
     fake.on("GET /upload/select", html("<html><head></head></html>"));
     await expect(web.deleteActivity("42")).rejects.toThrow(/no <meta name="csrf-token">/);
   });
 
   it("fetches the CSRF token only once", async () => {
-    fake.on("POST /activities/1", redirect("/athlete/training"));
-    fake.on("POST /activities/2", redirect("/athlete/training"));
-    fake.on("GET /athlete/training_activities/1", json({}, 404));
-    fake.on("GET /athlete/training_activities/2", json({}, 404));
+    existsUntilDeleted(1);
+    existsUntilDeleted(2);
     await web.deleteActivity("1");
     await web.deleteActivity("2");
     expect(req("GET", "/upload/select")).toHaveLength(1);

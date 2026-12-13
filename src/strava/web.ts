@@ -202,6 +202,13 @@ export class StravaWeb implements StravaClient {
    */
   async deleteActivity(activityId: string): Promise<void> {
     const what = `POST /activities/${activityId} (_method=delete)`;
+    // The 404 check afterwards only proves something if the activity was visible through the same endpoint before.
+    if ((await this.getActivity(activityId)) === undefined) {
+      throw new StravaChangedError(
+        `GET /athlete/training_activities/${activityId} answered 404 before deleting, so deletion could not be verified`,
+        where("deleteActivity"),
+      );
+    }
     const res = await this.#http.post(`activities/${activityId}`, {
       body: new URLSearchParams({ _method: "delete", authenticity_token: await this.csrfToken() }),
       headers: { referer: this.activityUrl(activityId) },
