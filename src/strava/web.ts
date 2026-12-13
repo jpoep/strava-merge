@@ -203,7 +203,7 @@ export class StravaWeb implements StravaClient {
   async deleteActivity(activityId: string): Promise<void> {
     const what = `POST /activities/${activityId} (_method=delete)`;
     const res = await this.#http.post(`activities/${activityId}`, {
-      body: new URLSearchParams({ _method: "delete", authenticity_token: await this.#csrfToken() }),
+      body: new URLSearchParams({ _method: "delete", authenticity_token: await this.csrfToken() }),
       headers: { referer: this.activityUrl(activityId) },
     });
     await expectStatus(res, [200, 204, 302, 303], what, where("deleteActivity"));
@@ -221,7 +221,7 @@ export class StravaWeb implements StravaClient {
     meta: { filename: string; name: string; description?: string; sportType?: string },
   ): Promise<UploadResult> {
     const what = "POST /upload/files";
-    const token = await this.#csrfToken();
+    const token = await this.csrfToken();
     const form = new FormData();
     form.append("_method", "post");
     form.append("authenticity_token", token);
@@ -272,13 +272,7 @@ export class StravaWeb implements StravaClient {
 
   /** Same form the activity's "Edit" page submits. Only the given fields are sent/changed. */
   async updateActivity(activityId: string, details: { name?: string; description?: string; sportType?: string }): Promise<void> {
-    const editWhat = `GET /activities/${activityId}/edit`;
-    const editPage = await this.#http.get(`activities/${activityId}/edit`);
-    await expectStatus(editPage, [200], editWhat, where("updateActivity"));
-    const html = await editPage.text();
-    const token = inputValue(html, "authenticity_token") ?? metaContent(html, "csrf-token");
-    if (!token) throw new StravaChangedError(`${editWhat}: no authenticity_token in the edit form`, where("updateActivity"));
-
+    const token = await this.editFormToken(activityId);
     const body = new URLSearchParams({ utf8: "✓", _method: "patch", authenticity_token: token });
     if (details.name !== undefined) body.set("activity[name]", details.name);
     if (details.description !== undefined) body.set("activity[description]", details.description);
@@ -300,7 +294,19 @@ export class StravaWeb implements StravaClient {
 
   // ---- session & CSRF -------------------------------------------------------------
 
-  async #csrfToken(): Promise<string> {
+  /** The authenticity_token of the activity's edit form (read-only; also used by `doctor`). */
+  async editFormToken(activityId: string): Promise<string> {
+    const what = `GET /activities/${activityId}/edit`;
+    const res = await this.#http.get(`activities/${activityId}/edit`);
+    await expectStatus(res, [200], what, where("editFormToken"));
+    const html = await res.text();
+    const token = inputValue(html, "authenticity_token") ?? metaContent(html, "csrf-token");
+    if (!token) throw new StravaChangedError(`${what}: no authenticity_token in the edit form`, where("editFormToken"));
+    return token;
+  }
+
+  /** Page-level CSRF token for XHR/form posts (read-only; also used by `doctor`). */
+  async csrfToken(): Promise<string> {
     if (this.#csrf) return this.#csrf;
     const what = "GET /upload/select";
     const res = await this.#http.get("upload/select");
