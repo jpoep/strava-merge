@@ -37,10 +37,13 @@ program
   .description("Log in to Strava in a browser window and store the session for later commands")
   .action(async () => {
     const session = await loginInteractively(log);
+    // Save first: even if the check below fails (e.g. Strava changed the list endpoint), the login itself is valid.
+    await saveSession(paths.sessionFile, session);
+    log(pc.green(`✓ Session saved to ${paths.sessionFile}`));
     const web = new StravaWeb({ session, pages: 1 });
     const recent = await web.listRecentActivities(); // proves the session works
     await saveSession(paths.sessionFile, web.session);
-    log(pc.green(`✓ Logged in. Session saved to ${paths.sessionFile} (${recent.length} recent activities visible).`));
+    log(pc.green(`✓ Logged in (${recent.length} recent activities visible).`));
   });
 
 program
