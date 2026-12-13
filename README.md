@@ -20,9 +20,9 @@ Merged 5 parts (cycling/virtualActivity): …
 Requires Node ≥ 24 (it runs the TypeScript sources directly, no build step).
 
 ```sh
-npm install
-npx playwright install chromium   # or set STRAVA_MERGE_BROWSER=/usr/bin/chromium
-npm link                          # puts `strava-merge` on your PATH (don't use `npm i -g`, see below)
+bun install
+bunx playwright install chromium  # or set STRAVA_MERGE_BROWSER=/usr/bin/chromium
+bun link                          # puts `strava-merge` on your PATH (see the note at the end)
 strava-merge login                # log in by hand in the browser window that opens
 ```
 
@@ -118,8 +118,8 @@ that names the method holding the broken assumption.
 ## Development
 
 ```sh
-npm run check      # tsc + vitest
-npm test
+bun run check      # tsc + vitest
+bun run test
 DEBUG=1 strava-merge …   # also print the cause of errors
 ```
 
@@ -135,8 +135,8 @@ DEBUG=1 strava-merge …   # also print the cause of errors
 | `src/doctor.ts` | Self test |
 | `test/fixtures/` | A real (public) Zwift FIT file, see its README |
 
-`npm i -g` won't work because Node refuses to strip TypeScript types inside
-`node_modules`. `npm link` symlinks the repo instead, which is fine.
+A regular global install won't work because Node refuses to strip TypeScript
+types inside `node_modules`. `bun link` symlinks the repo instead, which is fine.
 
 ## License
 

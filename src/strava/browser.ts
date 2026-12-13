@@ -21,7 +21,7 @@ async function launch(): Promise<Browser> {
   } catch (e) {
     throw new AppError(
       `Could not start the browser: ${(e as Error).message.split("\n")[0]}`,
-      "Run `npx playwright install chromium`, or point STRAVA_MERGE_BROWSER at a Chromium/Chrome binary (e.g. /usr/bin/chromium).",
+      "Run `bunx playwright install chromium`, or point STRAVA_MERGE_BROWSER at a Chromium/Chrome binary (e.g. /usr/bin/chromium).",
       { cause: e },
     );
   }
