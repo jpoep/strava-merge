@@ -1,15 +1,9 @@
-import { checkbox, confirm } from "@inquirer/prompts";
+import { checkbox, confirm, input } from "@inquirer/prompts";
 import pc from "picocolors";
 import { AppError } from "./errors.ts";
+import { hms } from "./format.ts";
 import type { Ui } from "./merge-flow.ts";
 import type { ActivitySummary } from "./select.ts";
-
-export function hms(sec: number): string {
-  const h = Math.floor(sec / 3600);
-  const m = Math.floor((sec % 3600) / 60);
-  const s = Math.round(sec % 60);
-  return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
 
 export function formatActivity(a: ActivitySummary): string {
   const when = a.startLocal.replace("T", " ").slice(0, 16);
@@ -30,6 +24,10 @@ export const terminalUi: Ui = {
   async confirm(question) {
     requireTty();
     return confirm({ message: question, default: false });
+  },
+  async askName(defaultName) {
+    requireTty();
+    return (await input({ message: "Name of the merged activity", default: defaultName })).trim() || defaultName;
   },
 };
 

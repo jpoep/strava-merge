@@ -50,9 +50,12 @@ program
   .option("-n, --name <name>", "name of the merged activity (default: name of the first part)")
   .option("-t, --types <types>", "comma separated Strava sport types to consider", DEFAULT_SPORT_TYPES.join(","))
   .option("--dry-run", "only download and merge locally; don't change anything on Strava")
+  .option("--drop-gps", "remove GPS from the merged ride (asked interactively if parts are in different worlds)")
+  .option("--keep-gps", "keep GPS even if parts are in different worlds (don't ask)")
   .option("-y, --yes", "don't ask: merge all matching rides and replace them")
   .addOption(new Option("--pages <n>", "how many pages of 20 recent activities to scan").default(2).argParser(Number))
-  .action(async (opts: { date?: string; name?: string; types: string; dryRun?: boolean; yes?: boolean; pages: number }) => {
+  .action(async (opts: { date?: string; name?: string; types: string; dryRun?: boolean; yes?: boolean; pages: number; dropGps?: boolean; keepGps?: boolean }) => {
+    if (opts.dropGps && opts.keepGps) throw new AppError("--drop-gps and --keep-gps contradict each other.");
     if (opts.date && !/^\d{4}-\d{2}-\d{2}$/.test(opts.date)) throw new AppError(`Invalid --date "${opts.date}", expected YYYY-MM-DD.`);
     const outcome = await withStrava(
       (web) =>
@@ -62,6 +65,7 @@ program
           sportTypes: opts.types.split(",").map((t) => t.trim()),
           dryRun: opts.dryRun,
           yes: opts.yes,
+          dropGps: opts.dropGps ? true : opts.keepGps ? false : undefined,
           backupsDir: paths.backupsDir,
         }),
       opts.pages,
@@ -106,9 +110,10 @@ program
   .command("merge-files <files...>")
   .description("Merge local FIT files without touching Strava")
   .requiredOption("-o, --output <file>", "where to write the merged FIT file")
-  .action(async (files: string[], opts: { output: string }) => {
+  .option("--drop-gps", "remove GPS from the merged file")
+  .action(async (files: string[], opts: { output: string; dropGps?: boolean }) => {
     const inputs = await Promise.all(files.map(async (f) => ({ label: basename(f), bytes: maybeGunzip(new Uint8Array(await readFile(f))) })));
-    const { bytes, summary } = mergeFits(inputs);
+    const { bytes, summary } = mergeFits(inputs, { dropGps: opts.dropGps });
     await writeFile(opts.output, bytes);
     log(describeSummary(summary));
     log(pc.green(`✓ Written to ${opts.output}`));

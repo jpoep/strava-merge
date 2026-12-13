@@ -19,6 +19,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { AppError } from "./errors.ts";
+import { hms } from "./format.ts";
 import { mergeFits, type MergeSummary } from "./fit/merge.ts";
 import { mergedDescription, mergedName, selectSameDay, type ActivitySummary } from "./select.ts";
 
@@ -45,7 +46,11 @@ export interface Ui {
   /** Lets the user (de)select which activities to merge. All are preselected. */
   chooseActivities(candidates: ActivitySummary[]): Promise<ActivitySummary[]>;
   confirm(question: string): Promise<boolean>;
+  askName(defaultName: string): Promise<string>;
 }
+
+/** GPS jumps longer than this between parts mean the parts are in different (Zwift) worlds. */
+export const WORLD_JUMP_KM = 1;
 
 export interface MergeOptions {
   /** Local date "YYYY-MM-DD"; defaults to the day of the latest virtual ride. */
@@ -57,6 +62,8 @@ export interface MergeOptions {
   dryRun?: boolean;
   /** Skip interactive selection and confirmation. */
   yes?: boolean;
+  /** Remove GPS from the merged file. If undefined and parts are in different worlds, the user is asked. */
+  dropGps?: boolean;
   backupsDir: string;
   now?: () => Date;
 }
@@ -93,7 +100,14 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
     inputs.push({ label: `activity ${a.id}`, bytes });
   }
 
-  const { bytes, summary } = mergeFits(inputs);
+  let { bytes, summary } = mergeFits(inputs, { dropGps: opts.dropGps });
+  if (opts.dropGps === undefined && !opts.yes && summary.jumpsKm.some((km) => km !== undefined && km > WORLD_JUMP_KM)) {
+    ui.warn(
+      "The parts are in different places (different Zwift worlds?). Keeping GPS means Strava draws straight lines between them " +
+        "and may count the jump as distance; dropping GPS removes the map and segment matching.",
+    );
+    if (await ui.confirm("Drop GPS from the merged ride?")) ({ bytes, summary } = mergeFits(inputs, { dropGps: true }));
+  }
   const mergedFile = join(backupDir, "merged.fit");
   await writeFile(mergedFile, bytes);
   ui.info(`Merged file written to ${mergedFile}`);
@@ -101,7 +115,7 @@ export async function runMerge(client: StravaClient, ui: Ui, opts: MergeOptions)
 
   if (opts.dryRun) return { status: "dry-run", backupDir, mergedFile, summary };
 
-  const name = opts.name ?? mergedName(chosen);
+  const name = opts.name ?? (opts.yes ? mergedName(chosen) : await ui.askName(mergedName(chosen)));
   const ids = chosen.map((a) => a.id).join(", ");
   if (!opts.yes && !(await ui.confirm(`Delete activities ${ids} on Strava and upload the merged ride as "${name}"?`))) {
     return { status: "aborted", backupDir };
@@ -151,12 +165,6 @@ export function maybeGunzip(bytes: Uint8Array): Uint8Array {
 }
 
 export function describeSummary(s: MergeSummary): string {
-  const hms = (sec: number) => {
-    const h = Math.floor(sec / 3600);
-    const m = Math.floor((sec % 3600) / 60);
-    const ss = Math.round(sec % 60);
-    return `${h}:${String(m).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
-  };
   const lines = [
     `Merged ${s.parts.length} parts (${s.sport}${s.subSport ? `/${s.subSport}` : ""}):`,
     ...s.parts.map((p) => `  • ${p.label}: ${p.start.toISOString()} → ${p.end.toISOString()} (${p.records} records)`),
@@ -165,6 +173,10 @@ export function describeSummary(s: MergeSummary): string {
       `, ${s.laps} laps`,
   ];
   if (s.gapsS.some((g) => g > 0)) lines.push(`  pauses between parts: ${s.gapsS.map(hms).join(", ")}`);
+  if (s.gpsDropped) lines.push("  GPS removed (no map, no segments)");
+  else if (s.jumpsKm.some((km) => km !== undefined && km > WORLD_JUMP_KM)) {
+    lines.push(`  ⚠ GPS jumps between parts: ${s.jumpsKm.map((km) => (km === undefined ? "n/a" : `${Math.round(km)} km`)).join(", ")}`);
+  }
   return lines.join("\n");
 }
 

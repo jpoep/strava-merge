@@ -61,8 +61,15 @@ class FakeUi implements Ui {
   async chooseActivities(c: ActivitySummary[]) {
     return c.filter((a) => !this.deselect.includes(a.id));
   }
-  async confirm() {
-    return this.confirmAnswer;
+  questions: string[] = [];
+  answers: Record<string, boolean> = {};
+  nameAnswer?: string;
+  async confirm(q: string) {
+    this.questions.push(q);
+    return this.answers[q] ?? this.confirmAnswer;
+  }
+  async askName(defaultName: string) {
+    return this.nameAnswer ?? defaultName;
   }
 }
 
@@ -147,5 +154,43 @@ describe("runMerge", () => {
     strava.files.set("3", new TextEncoder().encode("<?xml version='1.0'?><TrainingCenterDatabase/>"));
     await expect(runMerge(strava, ui, opts())).rejects.toThrow(/activity 3 is not a FIT file/);
     expect(strava.calls.some((c) => c.startsWith("delete"))).toBe(false);
+  });
+
+  it("uses the name the user typed", async () => {
+    ui.nameAnswer = "Zwift (5 worlds)";
+    await runMerge(strava, ui, opts());
+    expect(strava.uploaded!.name).toBe("Zwift (5 worlds)");
+  });
+
+  describe("parts in different Zwift worlds", () => {
+    beforeEach(() => {
+      strava.files.set("2", buildRideFit({ start: new Date("2026-12-13T07:00:00Z"), durationS: 600, origin: { lat: 37.54, lon: -77.43 } }));
+      strava.files.set("3", buildRideFit({ start: new Date("2026-12-13T08:15:00Z"), durationS: 600, origin: { lat: 47.26, lon: 11.39 } }));
+    });
+
+    it("asks whether to drop GPS and honours yes", async () => {
+      ui.answers["Drop GPS from the merged ride?"] = true;
+      const out = await runMerge(strava, ui, opts());
+      expect(ui.questions[0]).toBe("Drop GPS from the merged ride?");
+      expect(out.status === "merged" && out.summary.gpsDropped).toBe(true);
+    });
+
+    it("keeps GPS when the user says no, and shows the jump", async () => {
+      ui.answers["Drop GPS from the merged ride?"] = false;
+      const out = await runMerge(strava, ui, opts());
+      expect(out.status === "merged" && out.summary.gpsDropped).toBe(false);
+      expect(ui.log.join("\n")).toMatch(/GPS jumps between parts: 6972 km/);
+    });
+
+    it("does not ask when --drop-gps/--keep-gps or --yes is given", async () => {
+      await runMerge(strava, ui, { ...opts(), dropGps: false });
+      await runMerge(strava, ui, { ...opts(), yes: true });
+      expect(ui.questions.filter((q) => q.includes("GPS"))).toEqual([]);
+    });
+  });
+
+  it("does not ask about GPS when all parts are in the same world", async () => {
+    await runMerge(strava, ui, opts());
+    expect(ui.questions.filter((q) => q.includes("GPS"))).toEqual([]);
   });
 });
