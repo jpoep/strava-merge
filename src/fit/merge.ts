@@ -189,6 +189,7 @@ export function mergeFits(inputs: FitInput[], options: MergeOptions = {}): Merge
 
   // Developer fields: keep one global key per (developerDataIndex, fieldDefinitionNumber).
   const devKeyById = new Map<string, number>();
+  const devDescById = new Map<string, string>();
   const appByDevIndex = new Map<number, string>();
   const writtenDevMessages = new Set<string>();
 
@@ -208,6 +209,13 @@ export function mergeFits(inputs: FitInput[], options: MergeOptions = {}): Merge
       }
       appByDevIndex.set(devIndex, app);
       const id = `${devIndex}:${d.fieldDescriptionMesg.fieldDefinitionNumber}`;
+      const { key: _key, ...desc } = d.fieldDescriptionMesg;
+      const descJson = JSON.stringify(desc, Object.keys(desc).sort());
+      const knownDesc = devDescById.get(id);
+      if (knownDesc !== undefined && knownDesc !== descJson) {
+        throw new MergeError(`${part.label} describes developer field ${id} differently than an earlier part; merging that is not supported.`);
+      }
+      devDescById.set(id, descJson);
       let newKey = devKeyById.get(id);
       if (newKey === undefined) {
         newKey = devKeyById.size;
@@ -281,7 +289,33 @@ export function mergeFits(inputs: FitInput[], options: MergeOptions = {}): Merge
     sport,
     subSport,
   };
-  return { bytes: encoder.close(), summary };
+  const bytes = encoder.close();
+  selfCheck(bytes, summary.records);
+  return { bytes, summary };
+}
+
+/**
+ * Re-reads the merged file before anyone deletes the originals: the encoder
+ * silently skips fields it doesn't know, so verify what actually got written.
+ */
+function selfCheck(bytes: Uint8Array, expectedRecords: number): void {
+  let merged: DecodedFit;
+  try {
+    merged = decodeFit({ label: "merged file", bytes });
+  } catch (e) {
+    throw new MergeError(`Self-check of the merged file failed: ${(e as Error).message}`, "This is a bug in src/fit/merge.ts.", { cause: e });
+  }
+  const fail = (what: string) => {
+    throw new MergeError(`Self-check of the merged file failed: ${what}`, "This is a bug in src/fit/merge.ts.");
+  };
+  if (merged.recordCount !== expectedRecords) fail(`${merged.recordCount} records written, expected ${expectedRecords}`);
+  let prev = -Infinity;
+  for (const m of merged.messages) {
+    if (m.num !== M.RECORD || !(m.fields.timestamp instanceof Date)) continue;
+    const t = m.fields.timestamp.getTime();
+    if (t < prev) fail(`record timestamps go backwards at ${m.fields.timestamp.toISOString()}`);
+    prev = t;
+  }
 }
 
 function remapDevFields(devFields: Fields, keyMap: Map<number, number>, label: string): Fields {

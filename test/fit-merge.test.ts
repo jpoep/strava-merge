@@ -180,3 +180,30 @@ describe("shiftS", () => {
     expect(summary.start).toEqual(after(1));
   });
 });
+
+describe("developer field descriptions", () => {
+  it("refuses the same field number with a different description", async () => {
+    const { Encoder, Profile } = await import("@garmin/fitsdk");
+    const app = Array(16).fill(7);
+    const withUnits = (units: string, start: Date) => {
+      // Same app + field number, different units → must not be merged silently.
+      const bytes = buildRideFit({ start, durationS: 5, developerField: { applicationId: app, developerDataIndex: 0, name: "x" } });
+      return units === "units" ? bytes : patchUnits(bytes, units, Encoder, Profile);
+    };
+    const a = { label: "A", bytes: withUnits("units", T0) };
+    const b = { label: "B", bytes: withUnits("watts", after(20)) };
+    expect(() => mergeFits([a, b])).toThrow(/describes developer field 0:0 differently/);
+  });
+});
+
+/** Re-encodes a file with a different `units` in its field description. */
+function patchUnits(bytes: Uint8Array, units: string, Encoder: typeof import("@garmin/fitsdk").Encoder, Profile: typeof import("@garmin/fitsdk").Profile) {
+  const d = decodeFit({ label: "p", bytes });
+  const enc = new Encoder();
+  for (const dev of d.devFields) enc.addDeveloperField(dev.key, dev.developerDataIdMesg as never, { ...dev.fieldDescriptionMesg, units } as never);
+  for (const m of d.messages) {
+    const fields = m.num === Profile.MesgNum.FIELD_DESCRIPTION ? { ...m.fields, units } : m.fields;
+    enc.onMesg(m.num, fields as never);
+  }
+  return enc.close();
+}
